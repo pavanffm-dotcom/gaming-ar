@@ -1,8 +1,16 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider } from '@/src/lib/firebase';
+import { formatGoogleAuthError } from '@/src/lib/authErrors';
 import { loadOrCreateUserProfile, saveUserProfile, type UserProfileDoc } from '@/src/lib/userProfile';
 import { loadLoadout, saveLoadout } from '@/src/lib/weapons';
 
@@ -13,7 +21,11 @@ interface FirebaseContextValue {
   authReady: boolean;
   authBusy: boolean;
   authError: string | null;
+  authErrorCode: string | null;
+  isEmbeddedPreview: boolean;
   signInWithGoogle: () => Promise<User | null>;
+  signInWithGoogleRedirect: () => Promise<void>;
+  resetAuthBusy: () => void;
   signOutUser: () => Promise<void>;
   updateCloudProfile: (
     patch: Partial<
@@ -31,7 +43,11 @@ const FirebaseContext = createContext<FirebaseContextValue>({
   authReady: false,
   authBusy: false,
   authError: null,
+  authErrorCode: null,
+  isEmbeddedPreview: false,
   signInWithGoogle: async () => null,
+  signInWithGoogleRedirect: async () => {},
+  resetAuthBusy: () => {},
   signOutUser: async () => {},
   updateCloudProfile: async () => {},
   refreshProfile: async () => {},
@@ -45,6 +61,20 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authErrorCode, setAuthErrorCode] = useState<string | null>(null);
+  const [isEmbeddedPreview, setIsEmbeddedPreview] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let embedded = false;
+    try {
+      embedded = window.self !== window.top;
+    } catch {
+      embedded = true;
+    }
+    const nextEmbedded = embedded;
+    queueMicrotask(() => setIsEmbeddedPreview(nextEmbedded));
+  }, []);
 
   const hydrateUserProfile = useCallback(async (nextUser: User) => {
     setProfileLoading(true);
@@ -69,46 +99,93 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    // Complete any full-page redirect Google Sign-In flow gracefully
+    getRedirectResult(auth)
+      .then((cred) => {
+        if (!active || !cred?.user) return;
+        setUser(cred.user);
+        setAuthReady(true);
+        setAuthError(null);
+        setAuthErrorCode(null);
+        void hydrateUserProfile(cred.user);
+      })
+      .catch((err) => {
+        if (!active) return;
+        const hostname = typeof window !== 'undefined' ? window.location.hostname : undefined;
+        const formatted = formatGoogleAuthError(err, hostname);
+        setAuthErrorCode(formatted.code);
+        setAuthError(formatted.message);
+      });
+
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       if (nextUser) {
+        setAuthError(null);
+        setAuthErrorCode(null);
         void hydrateUserProfile(nextUser);
       } else {
         setProfile(null);
       }
     });
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [hydrateUserProfile]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
+    setAuthErrorCode(null);
     try {
+      // Keep signInWithPopup as the first async call to preserve browser user gesture
       const cred = await signInWithPopup(auth, googleProvider);
-      await hydrateUserProfile(cred.user);
+      setUser(cred.user);
+      setAuthReady(true);
+      // Hydrate Firestore profile in background so UI never stalls after account selection
+      void hydrateUserProfile(cred.user);
       return cred.user;
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
-      if (message.includes('popup-closed-by-user')) {
-        setAuthError('Sign-in popup was closed. Tap again to connect.');
-      } else if (message.includes('popup-blocked')) {
-        setAuthError('Popup blocked by browser. Allow popups to sign in.');
-      } else {
-        setAuthError('Sign-in failed. Please try again.');
-      }
+      const hostname = typeof window !== 'undefined' ? window.location.hostname : undefined;
+      const formatted = formatGoogleAuthError(err, hostname);
+      console.error('Google Sign-In failed:', formatted.code, err);
+      setAuthErrorCode(formatted.code);
+      setAuthError(formatted.message);
       return null;
     } finally {
       setAuthBusy(false);
     }
   }, [hydrateUserProfile]);
 
+  const signInWithGoogleRedirect = useCallback(async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    setAuthErrorCode(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const hostname = typeof window !== 'undefined' ? window.location.hostname : undefined;
+      const formatted = formatGoogleAuthError(err, hostname);
+      console.error('Google Redirect Sign-In failed:', formatted.code, err);
+      setAuthErrorCode(formatted.code);
+      setAuthError(formatted.message);
+      setAuthBusy(false);
+    }
+  }, []);
+
+  const resetAuthBusy = useCallback(() => {
+    setAuthBusy(false);
+  }, []);
+
   const signOutUser = useCallback(async () => {
     setAuthBusy(true);
     setAuthError(null);
+    setAuthErrorCode(null);
     try {
       await signOut(auth);
+      setUser(null);
       setProfile(null);
     } finally {
       setAuthBusy(false);
@@ -137,7 +214,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
     await hydrateUserProfile(user);
   }, [user, hydrateUserProfile]);
 
-  const clearAuthError = useCallback(() => setAuthError(null), []);
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+    setAuthErrorCode(null);
+  }, []);
 
   return (
     <FirebaseContext.Provider
@@ -148,7 +228,11 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         authReady,
         authBusy,
         authError,
+        authErrorCode,
+        isEmbeddedPreview,
         signInWithGoogle,
+        signInWithGoogleRedirect,
+        resetAuthBusy,
         signOutUser,
         updateCloudProfile,
         refreshProfile,

@@ -10,6 +10,7 @@ import {
   Cloud,
   Copy,
   Crown,
+  ExternalLink,
   Lock,
   LogIn,
   LogOut,
@@ -27,14 +28,17 @@ import FullscreenButton from '@/src/components/ui/FullscreenButton';
 import {
   createCloudRoom,
   joinCloudRoom,
+  kickCloudPlayer,
   leaveCloudRoom,
   startCloudCountdown,
   subscribeCloudPlayers,
   subscribeCloudRoom,
+  subscribeOpenCloudRooms,
   updateCloudPlayer,
   type CloudPlayerDoc,
   type CloudRoomDoc,
 } from '@/src/lib/cloudRooms';
+import { auth } from '@/src/lib/firebase';
 import { sanitizePasscode } from '@/src/lib/engine/pvpRules';
 import {
   generateRoomCode,
@@ -80,7 +84,10 @@ export default function SquadLobby() {
     authReady,
     authBusy,
     authError,
+    isEmbeddedPreview,
     signInWithGoogle,
+    signInWithGoogleRedirect,
+    resetAuthBusy,
     signOutUser,
     updateCloudProfile,
     clearAuthError,
@@ -99,6 +106,7 @@ export default function SquadLobby() {
   const [isCloudRoom, setIsCloudRoom] = useState(false);
   const [cloudRoom, setCloudRoom] = useState<CloudRoomDoc | null>(null);
   const [cloudPlayers, setCloudPlayers] = useState<CloudPlayerDoc[]>([]);
+  const [openRooms, setOpenRooms] = useState<CloudRoomDoc[]>([]);
   const [localPeers, setLocalPeers] = useState<PeerPlayer[]>([]);
   const [localHostId, setLocalHostId] = useState<string>('');
 
@@ -148,6 +156,21 @@ export default function SquadLobby() {
       active = false;
     };
   }, [searchParams]);
+
+  // Subscribe to live public Open Rooms when signed in and not yet inside a room
+  useEffect(() => {
+    if (!authReady || !user || roomCode) {
+      return;
+    }
+    const unsub = subscribeOpenCloudRooms(
+      (list) => setOpenRooms(list),
+      () => setOpenRooms([])
+    );
+    return () => {
+      unsub();
+      setOpenRooms([]);
+    };
+  }, [authReady, user, roomCode]);
 
   // If Google user signs in and player still has default name, prefill nicely from displayName
   useEffect(() => {
@@ -312,12 +335,11 @@ export default function SquadLobby() {
     }
     setBusyAction(true);
     try {
-      let activeUser = user;
+      let activeUser = user || auth.currentUser;
       if (!activeUser) {
         activeUser = await signInWithGoogle();
       }
       if (!activeUser) {
-        setBusyAction(false);
         return;
       }
       const created = await createCloudRoom({
@@ -340,7 +362,14 @@ export default function SquadLobby() {
           : `Room ${created.code} created! Share this code with your friend.`
       );
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to create cloud room.');
+      const raw = err instanceof Error ? err.message : 'Unable to create cloud room.';
+      setActionError(
+        raw.includes('permission-denied') || raw.includes('PERMISSION_DENIED')
+          ? 'Could not create room (account verification or permissions issue). Sign out and sign in again with Google.'
+          : raw.startsWith('{')
+            ? 'Could not create online room. Please check your connection and try again.'
+            : raw
+      );
     } finally {
       setBusyAction(false);
     }
@@ -435,6 +464,63 @@ export default function SquadLobby() {
       setStatusNotice(`Joined cloud room ${joined.code}!`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not join cloud room.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleQuickJoinOpenRoom = async (code: string) => {
+    if (!user) return;
+    setActionError(null);
+    setBusyAction(true);
+    try {
+      const joined = await joinCloudRoom({
+        user,
+        rawCode: code,
+        name: loadout.playerName,
+        avatarId: loadout.avatarId,
+        weapon: loadout.primaryWeapon,
+        beamHex: BEAM_COLORS[loadout.beamColor].hex,
+      });
+      createRoomSession(joined.mode, loadout.playerName, joined.code);
+      setMode(joined.mode);
+      setIsCloudRoom(true);
+      setRoomCode(joined.code);
+      setStatusNotice(`Joined open room ${joined.code}!`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to join open room.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleToggleReady = async () => {
+    if (!isCloudRoom || !user || !roomCode) return;
+    const me = cloudPlayers.find((p) => p.uid === user.uid);
+    if (!me) return;
+    try {
+      await updateCloudPlayer(roomCode, user.uid, { ready: !me.ready });
+    } catch {
+      // Ignore transient failure
+    }
+  };
+
+  const handleSwitchTeam = async (nextTeam: 'alpha' | 'bravo') => {
+    if (!isCloudRoom || !user || !roomCode || mode !== 'teams') return;
+    try {
+      await updateCloudPlayer(roomCode, user.uid, { team: nextTeam });
+    } catch {
+      // Ignore transient failure
+    }
+  };
+
+  const handleKickPlayer = async (targetUid: string) => {
+    if (!isCloudRoom || !roomCode || !user || user.uid !== cloudRoom?.hostUid) return;
+    setBusyAction(true);
+    try {
+      await kickCloudPlayer({ code: roomCode, targetUid });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not remove player.');
     } finally {
       setBusyAction(false);
     }
@@ -618,18 +704,34 @@ export default function SquadLobby() {
           {user ? (
             <button
               type="button"
+              data-testid="squad-signed-in-pill"
               onClick={signOutUser}
               disabled={authBusy}
-              title={`Signed in as ${user.displayName || 'Player'} — click to sign out`}
-              className="hidden sm:flex min-h-[38px] px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-medium text-emerald-200 items-center gap-2 cursor-pointer"
+              title={`Signed in as ${user.displayName || user.email || 'Player'} — click to sign out`}
+              className="flex min-h-[38px] px-2 sm:px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-medium text-emerald-200 items-center gap-1.5 sm:gap-2 cursor-pointer"
             >
-              <Cloud className="w-3.5 h-3.5 text-emerald-300" />
-              <span className="max-w-[110px] truncate">{profile?.displayName || user.displayName || 'Synced'}</span>
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-300">
+              {user.photoURL ? (
+                <span className="relative w-5 h-5 rounded-full overflow-hidden border border-emerald-300/60 shrink-0">
+                  <Image
+                    src={user.photoURL}
+                    alt={profile?.displayName || user.displayName || 'Player'}
+                    fill
+                    sizes="20px"
+                    referrerPolicy="no-referrer"
+                    className="object-cover"
+                  />
+                </span>
+              ) : (
+                <Cloud className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              )}
+              <span className="max-w-[72px] sm:max-w-[110px] truncate">
+                {profile?.displayName || user.displayName || 'Synced'}
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-300">
                 <Trophy className="w-3 h-3" />
                 {profile?.wins ?? 0}
               </span>
-              <LogOut className="w-3 h-3 opacity-75" />
+              <LogOut className="w-3 h-3 opacity-75 shrink-0" />
             </button>
           ) : (
             <button
@@ -730,34 +832,75 @@ export default function SquadLobby() {
             </div>
           </section>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
-            <span className="font-mono text-[11px] uppercase tracking-wider text-cyan-300">
-              Your squad is ready — tap any + card to Create Match or Join with a Code
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setMode('ffa')}
-                className={`px-3 py-1 rounded-lg border font-display text-xs font-bold uppercase cursor-pointer ${
-                  mode === 'ffa'
-                    ? 'bg-cyan-500 text-slate-950 border-cyan-400'
-                    : 'bg-white/5 text-slate-300 border-white/15 hover:text-white'
-                }`}
-              >
-                Free-For-All (4)
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('teams')}
-                className={`px-3 py-1 rounded-lg border font-display text-xs font-bold uppercase cursor-pointer ${
-                  mode === 'teams'
-                    ? 'bg-cyan-500 text-slate-950 border-cyan-400'
-                    : 'bg-white/5 text-slate-300 border-white/15 hover:text-white'
-                }`}
-              >
-                3v3 Teams (6)
-              </button>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-cyan-300">
+                Your squad is ready — tap any + card to Create Match or Join with a Code
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMode('ffa')}
+                  className={`px-3 py-1 rounded-lg border font-display text-xs font-bold uppercase cursor-pointer ${
+                    mode === 'ffa'
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                      : 'bg-white/5 text-slate-300 border-white/15 hover:text-white'
+                  }`}
+                >
+                  Free-For-All (4)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('teams')}
+                  className={`px-3 py-1 rounded-lg border font-display text-xs font-bold uppercase cursor-pointer ${
+                    mode === 'teams'
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                      : 'bg-white/5 text-slate-300 border-white/15 hover:text-white'
+                  }`}
+                >
+                  3v3 Teams (6)
+                </button>
+              </div>
             </div>
+
+            {user && openRooms.length > 0 && (
+              <section
+                data-testid="open-rooms-list"
+                className="rounded-xl bg-[#0c141f]/88 border border-emerald-400/30 p-3 space-y-2"
+              >
+                <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                  Live Open Rooms ({openRooms.length})
+                </div>
+                <div className="flex gap-2 overflow-x-auto pb-0.5">
+                  {openRooms.map((r) => (
+                    <div
+                      key={r.code}
+                      className="min-w-[180px] rounded-lg bg-black/40 border border-white/12 px-3 py-2 flex items-center justify-between gap-2 shrink-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs font-bold text-white tracking-wider">
+                          {r.code}{' '}
+                          <span className="text-[10px] text-cyan-300 uppercase">
+                            {r.mode === 'teams' ? '3v3' : 'FFA'}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-400 truncate">
+                          {r.hostName} · {r.playerCount}/{r.maxPlayers}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleQuickJoinOpenRoom(r.code)}
+                        className="min-h-[30px] px-2.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display text-[11px] font-bold uppercase cursor-pointer"
+                      >
+                        Join
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
 
@@ -819,16 +962,36 @@ export default function SquadLobby() {
                     P{slot.slotIndex + 1}
                     {slot.teamLabel ? ` · ${slot.teamLabel}` : ''}
                   </span>
-                  {p.isHost ? (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 flex items-center gap-1 font-bold">
-                      <Crown className="w-2.5 h-2.5" />
-                      HOST
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 font-bold">
-                      READY
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1">
+                    {p.isHost ? (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 flex items-center gap-1 font-bold">
+                        <Crown className="w-2.5 h-2.5" />
+                        HOST
+                      </span>
+                    ) : (
+                      <span
+                        className={`px-2 py-0.5 rounded-full border font-bold ${
+                          p.ready === false
+                            ? 'bg-amber-500/15 text-amber-200 border-amber-400/35'
+                            : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35'
+                        }`}
+                      >
+                        {p.ready === false ? 'WAIT' : 'READY'}
+                      </span>
+                    )}
+                    {isCloudRoom && amHost && !isSelf && cloudRoom?.status === 'waiting' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleKickPlayer(p.id)}
+                        disabled={busyAction}
+                        aria-label={`Remove ${p.name}`}
+                        title={`Remove ${p.name}`}
+                        className="w-5 h-5 rounded-full bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/40 flex items-center justify-center text-rose-200 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Avatar Portrait / Crest */}
@@ -947,8 +1110,34 @@ export default function SquadLobby() {
             </div>
           </div>
 
-          {/* Start Match CTA */}
+          {/* Start Match / Ready / Team Switch CTA */}
           <div className="lg:col-span-3 flex flex-col gap-1.5">
+            {isCloudRoom && mode === 'teams' && user && roomCode && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchTeam('alpha')}
+                  className={`min-h-[30px] rounded-lg border font-mono text-[10px] font-bold uppercase cursor-pointer ${
+                    cloudPlayers.find((cp) => cp.uid === user.uid)?.team === 'alpha'
+                      ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                      : 'bg-white/5 border-white/12 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  Alpha
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSwitchTeam('bravo')}
+                  className={`min-h-[30px] rounded-lg border font-mono text-[10px] font-bold uppercase cursor-pointer ${
+                    cloudPlayers.find((cp) => cp.uid === user.uid)?.team === 'bravo'
+                      ? 'bg-rose-500/25 border-rose-400 text-rose-100'
+                      : 'bg-white/5 border-white/12 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  Bravo
+                </button>
+              </div>
+            )}
             {amHost ? (
               <button
                 type="button"
@@ -961,9 +1150,27 @@ export default function SquadLobby() {
                 {busyAction ? 'Starting...' : 'Start Match'}
               </button>
             ) : (
-              <div className="w-full min-h-[50px] rounded-xl bg-white/10 border border-white/20 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2">
-                <Shield className="w-4 h-4 text-cyan-300" />
-                Waiting for Host...
+              <div className="flex flex-col gap-1.5">
+                {isCloudRoom && user && (
+                  <button
+                    type="button"
+                    data-testid="squad-ready-toggle"
+                    onClick={() => void handleToggleReady()}
+                    className={`w-full min-h-[42px] rounded-xl border font-display text-xs font-bold uppercase tracking-wider cursor-pointer ${
+                      cloudPlayers.find((cp) => cp.uid === user.uid)?.ready === false
+                        ? 'bg-emerald-500 hover:bg-emerald-400 border-emerald-300 text-slate-950'
+                        : 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/45 text-amber-100'
+                    }`}
+                  >
+                    {cloudPlayers.find((cp) => cp.uid === user.uid)?.ready === false
+                      ? 'Mark Ready'
+                      : 'Ready — Tap to Wait'}
+                  </button>
+                )}
+                <div className="w-full min-h-[38px] rounded-xl bg-white/10 border border-white/20 text-white font-display font-bold text-[11px] uppercase tracking-wider flex items-center justify-center gap-2">
+                  <Shield className="w-3.5 h-3.5 text-cyan-300" />
+                  Waiting for Host...
+                </div>
               </div>
             )}
           </div>
@@ -1004,6 +1211,59 @@ export default function SquadLobby() {
 
             {modalStep === 'choose' ? (
               <div className="space-y-3">
+                {user ? (
+                  <div className="rounded-xl bg-emerald-500/12 border border-emerald-400/35 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      Signed in: <strong>{profile?.displayName || user.displayName || user.email}</strong>
+                    </span>
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                  </div>
+                ) : (
+                  <div
+                    data-testid="squad-modal-google-box"
+                    className="rounded-xl bg-[#070b10] border border-white/15 p-3 space-y-2"
+                  >
+                    <p className="text-[11px] text-slate-300 leading-snug">
+                      Sign in with Google to host or join online rooms on 2+ phones:
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="squad-modal-google-signin"
+                      disabled={authBusy}
+                      onClick={() => void signInWithGoogle()}
+                      className="w-full min-h-[44px] rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-950 font-display text-sm font-bold uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      {authBusy ? 'Opening Google...' : 'Sign in with Google'}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={() => void signInWithGoogleRedirect()}
+                        className="flex-1 min-h-[34px] rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Full-Page Sign-In
+                      </button>
+                      {authBusy && (
+                        <button
+                          type="button"
+                          onClick={resetAuthBusy}
+                          className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] text-slate-200 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                    {isEmbeddedPreview && (
+                      <p className="text-[10px] text-amber-200 leading-snug">
+                        Tip: In-app previews can block popups. Use Full-Page Sign-In or open this link in Chrome/Safari.
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label
                     htmlFor="squad-create-pass-input"
@@ -1035,10 +1295,10 @@ export default function SquadLobby() {
                   {user
                     ? busyAction
                       ? 'Creating Room...'
-                      : 'Create Match'
+                      : 'Create Match (2 Phones)'
                     : authBusy
                       ? 'Signing In...'
-                      : 'Create Match (2 Phones)'}
+                      : 'Sign In & Create Match'}
                 </button>
 
                 <button

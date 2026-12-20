@@ -9,18 +9,34 @@ import {
   type HudSnapshot,
 } from '@/src/lib/engine/arenaEngine';
 import {
+  buildRearCameraConstraintCandidates,
   evaluateCameraFrameCover,
   getCameraConstraints,
+  pickRearCameraDeviceId,
   type GameMode,
   type ThermalProfileId,
 } from '@/src/lib/engine/rules';
 import { useFirebaseAuth } from '@/src/components/providers/FirebaseProvider';
 import {
+  activateCloudMatch,
+  finishCloudMatch,
   recordCloudTagEvent,
+  sendCloudPvpHit,
   subscribeCloudEvents,
   subscribeCloudPlayers,
+  subscribeCloudRoom,
+  subscribeIncomingPvpHits,
   updateCloudPlayer,
+  type CloudPlayerDoc,
+  type CloudRoomDoc,
 } from '@/src/lib/cloudRooms';
+import {
+  applyIncomingPvpHit,
+  computeCountdownRemaining,
+  determineMatchWinner,
+  evaluatePersonOcclusion,
+  type PersonOcclusionResult,
+} from '@/src/lib/engine/pvpRules';
 import {
   getOrCreatePlayerId,
   loadRoomSession,
@@ -28,8 +44,18 @@ import {
   type NetMessage,
   type PeerPlayer,
 } from '@/src/lib/netcode';
-import { BEAM_COLORS, loadLoadout, saveLoadout, type LoadoutConfig, type WeaponId } from '@/src/lib/weapons';
+import { detectPersonInVideoFrame, preloadPersonDetector } from '@/src/lib/personDetector';
+import { recordMatchStats } from '@/src/lib/userProfile';
+import {
+  BEAM_COLORS,
+  computeEffectiveWeapon,
+  loadLoadout,
+  saveLoadout,
+  type LoadoutConfig,
+  type WeaponId,
+} from '@/src/lib/weapons';
 import HudOverlay from './HudOverlay';
+import PvpMatchOverlay from './PvpMatchOverlay';
 
 const INITIAL_HUD: HudSnapshot = {
   state: 'title',
@@ -97,8 +123,15 @@ export default function ArenaCanvas() {
   const [peers, setPeers] = useState<PeerPlayer[]>([]);
   const [tagFeed, setTagFeed] = useState<Extract<NetMessage, { type: 'tag:event' }>[]>([]);
   const [roomCode, setRoomCode] = useState('SOLO');
+  const [cloudRoom, setCloudRoom] = useState<CloudRoomDoc | null>(null);
+  const [cloudPlayers, setCloudPlayers] = useState<CloudPlayerDoc[]>([]);
+  const [countdownLeft, setCountdownLeft] = useState(0);
+  const [occlusion, setOcclusion] = useState<PersonOcclusionResult | null>(null);
+  const [selectedTargetUid, setSelectedTargetUid] = useState('');
+  const [tagBusy, setTagBusy] = useState(false);
+  const [lastTagStatus, setLastTagStatus] = useState<string | null>(null);
 
-  const { user, authReady } = useFirebaseAuth();
+  const { user, profile, authReady } = useFirebaseAuth();
   const isCloudMode = searchParams.get('cloud') === '1';
   const lastCloudSyncRef = useRef<{ ts: number; score: number; hp: number; weapon: string }>({
     ts: 0,
@@ -107,6 +140,11 @@ export default function ArenaCanvas() {
     weapon: '',
   });
   const lastCloudTagTsRef = useRef(0);
+  const processedHitIdsRef = useRef<Set<string>>(new Set());
+  const selfHpRef = useRef(100);
+  const selfAliveRef = useRef(true);
+  const statsRecordedRef = useRef(false);
+  const finishTriggeredRef = useRef(false);
   const cloudUserRef = useRef(user);
   useEffect(() => {
     cloudUserRef.current = user;
@@ -125,23 +163,62 @@ export default function ArenaCanvas() {
   const startCameraForProfile = useCallback(
     async (profileId: ThermalProfileId) => {
       stopCameraTracks();
-      const constraints = getCameraConstraints(profileId);
-      if (!constraints || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      const baseConstraints = getCameraConstraints(profileId);
+      if (
+        !baseConstraints ||
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
         engineRef.current?.setCameraActive(false);
         return;
       }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
+
+      const tryAcquire = async (constraintsList: MediaStreamConstraints[]): Promise<MediaStream | null> => {
+        for (const constraints of constraintsList) {
+          try {
+            return await navigator.mediaDevices.getUserMedia(constraints);
+          } catch {
+            // Try next rear-camera candidate
+          }
         }
-        engineRef.current?.setCameraActive(true);
-      } catch {
-        // Gracefully stay in Arena Sim mode when camera is denied or unavailable
+        return null;
+      };
+
+      // Step 1: Strictly request rear/back camera (exact: 'environment') first
+      let stream = await tryAcquire(buildRearCameraConstraintCandidates(profileId));
+      if (!stream) {
         engineRef.current?.setCameraActive(false);
+        return;
       }
+
+      // Step 2: Verify the opened lens is NOT the front/selfie camera; if it is, enumerate
+      // unlocked devices and immediately switch to the real back camera deviceId.
+      const activeTrack = stream.getVideoTracks()[0];
+      const settings = activeTrack?.getSettings?.();
+      if (settings?.facingMode === 'user' && navigator.mediaDevices.enumerateDevices) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const rearId = pickRearCameraDeviceId(devices, settings.deviceId);
+          if (rearId) {
+            const rearStream = await tryAcquire(
+              buildRearCameraConstraintCandidates(profileId, rearId).slice(0, 2)
+            );
+            if (rearStream) {
+              stream.getTracks().forEach((t) => t.stop());
+              stream = rearStream;
+            }
+          }
+        } catch {
+          // Keep existing stream if device enumeration is restricted
+        }
+      }
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      engineRef.current?.setCameraActive(true);
     },
     [stopCameraTracks]
   );
@@ -265,12 +342,35 @@ export default function ArenaCanvas() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Subscribe to live Firestore squad roster & tag events when in a cloud match
+  // Subscribe to live Firestore room, roster, tag feed, and incoming PvP hits
   useEffect(() => {
     if (!isCloudMode || !authReady || !user || !roomCode || roomCode === 'SOLO') return;
+    const unsubRoom = subscribeCloudRoom(
+      roomCode,
+      (docData) => {
+        setCloudRoom(docData);
+        if (docData?.status === 'finished' && !statsRecordedRef.current) {
+          statsRecordedRef.current = true;
+          const self = cloudPlayers.find((p) => p.uid === user.uid);
+          void recordMatchStats(user.uid, {
+            won: docData.winnerUid === user.uid,
+            kills: self?.kills ?? hud.kills,
+            score: self?.score ?? hud.score,
+            previousBestScore: profile?.bestScore ?? 0,
+          });
+        }
+      },
+      () => {}
+    );
     const unsubPlayers = subscribeCloudPlayers(
       roomCode,
       (cloudList) => {
+        setCloudPlayers(cloudList);
+        const me = cloudList.find((p) => p.uid === user.uid);
+        if (me) {
+          selfHpRef.current = me.hp;
+          selfAliveRef.current = me.alive;
+        }
         const mapped: PeerPlayer[] = cloudList
           .map((p) => ({
             id: p.uid,
@@ -310,11 +410,118 @@ export default function ArenaCanvas() {
       },
       () => {}
     );
+    const unsubHits = subscribeIncomingPvpHits(
+      roomCode,
+      user.uid,
+      (hits) => {
+        hits.forEach((hit) => {
+          const outcome = applyIncomingPvpHit(
+            selfHpRef.current,
+            selfAliveRef.current,
+            processedHitIdsRef.current,
+            hit
+          );
+          if (!outcome.applied) return;
+          processedHitIdsRef.current.add(hit.id);
+          selfHpRef.current = outcome.nextHp;
+          selfAliveRef.current = outcome.nextAlive;
+          audioEngine.playPlayerHurt(false);
+          updateCloudPlayer(roomCode, user.uid, {
+            hp: outcome.nextHp,
+            alive: outcome.nextAlive,
+            ...(outcome.eliminatedNow
+              ? {
+                  eliminatedByUid: hit.attackerUid,
+                  eliminatedByName: hit.attackerName,
+                }
+              : {}),
+          }).catch(() => {});
+        });
+      },
+      () => {}
+    );
     return () => {
+      unsubRoom();
       unsubPlayers();
       unsubEvents();
+      unsubHits();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCloudMode, authReady, user, roomCode]);
+
+  // Tick synchronized 10s hide countdown & flip room countdown -> playing when complete
+  useEffect(() => {
+    if (!isCloudMode || !cloudRoom || cloudRoom.status !== 'countdown') {
+      return;
+    }
+    const tick = () => {
+      const rem = computeCountdownRemaining(cloudRoom.matchStartAtMs, Date.now());
+      setCountdownLeft(rem);
+      if (rem <= 0) {
+        void activateCloudMatch(cloudRoom.code);
+      }
+    };
+    const initTimer = window.setTimeout(tick, 0);
+    const timer = window.setInterval(tick, 250);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+    };
+  }, [isCloudMode, cloudRoom]);
+
+  // Auto-finish cloud PvP match when <= 1 survivor remains
+  useEffect(() => {
+    if (
+      !isCloudMode ||
+      !cloudRoom ||
+      cloudRoom.status !== 'playing' ||
+      cloudPlayers.length < 2 ||
+      finishTriggeredRef.current
+    ) {
+      return;
+    }
+    const alive = cloudPlayers.filter((p) => p.alive && p.hp > 0);
+    if (alive.length <= 1) {
+      const winner = determineMatchWinner(cloudPlayers);
+      if (winner) {
+        finishTriggeredRef.current = true;
+        void finishCloudMatch(cloudRoom.code, { uid: winner.uid, name: winner.name });
+      }
+    }
+  }, [isCloudMode, cloudRoom, cloudPlayers]);
+
+  // Optional on-device coco-ssd person/cover detection during live cloud AR matches
+  useEffect(() => {
+    if (!isCloudMode || !hud.cameraActive || cloudRoom?.status !== 'playing') {
+      return;
+    }
+    let active = true;
+    const sampleCanvas = document.createElement('canvas');
+    sampleCanvas.width = 256;
+    sampleCanvas.height = 192;
+    let timer: number | null = null;
+
+    void preloadPersonDetector().then((ready) => {
+      if (!ready || !active) return;
+      timer = window.setInterval(async () => {
+        const video = videoRef.current;
+        if (!video || !active) return;
+        const boxes = await detectPersonInVideoFrame(video, sampleCanvas);
+        if (!active) return;
+        setOcclusion(
+          evaluatePersonOcclusion({
+            detections: boxes,
+            wallCoverActive: hud.inCover,
+          })
+        );
+      }, 650);
+    });
+
+    return () => {
+      active = false;
+      if (timer) window.clearInterval(timer);
+    };
+  }, [isCloudMode, hud.cameraActive, hud.inCover, cloudRoom?.status]);
 
   // Zero-heat rear camera close-wall cover detector (tiny 16x12 sample every 400ms)
   useEffect(() => {
@@ -413,6 +620,71 @@ export default function ArenaCanvas() {
     engineRef.current?.switchWeapon(id);
   }, []);
 
+  const handleFirePvpTag = useCallback(async () => {
+    if (!isCloudMode || !user || !cloudRoom || cloudRoom.status !== 'playing') return;
+    if (occlusion?.blocked) return;
+    const selfPlayer = cloudPlayers.find((p) => p.uid === user.uid);
+    if (selfPlayer && !selfPlayer.alive) return;
+
+    const opponents = cloudPlayers.filter((p) => {
+      if (p.uid === user.uid || !p.alive) return false;
+      if (cloudRoom.mode === 'teams' && selfPlayer) return p.team !== selfPlayer.team;
+      return true;
+    });
+    const target = opponents.find((o) => o.uid === selectedTargetUid) || opponents[0];
+    if (!target) return;
+
+    const eff = computeEffectiveWeapon(hud.weaponId, loadout.attachments);
+    const isCrit = Boolean(occlusion?.isHeadshot);
+    const dmg = Math.max(10, Math.min(200, Math.round(eff.damage * (isCrit ? 1.5 : 1))));
+
+    setTagBusy(true);
+    try {
+      audioEngine.playShot(hud.weaponId);
+      audioEngine.playHit(isCrit, false);
+      await sendCloudPvpHit(cloudRoom.code, user, {
+        attackerName: loadout.playerName,
+        targetUid: target.uid,
+        weapon: hud.weaponId,
+        damage: dmg,
+        isCrit,
+      });
+      await recordCloudTagEvent(cloudRoom.code, user, {
+        attackerName: loadout.playerName,
+        targetLabel: target.name,
+        damage: dmg,
+        isCrit,
+      });
+      const willElim = target.hp - dmg <= 0;
+      if (selfPlayer) {
+        await updateCloudPlayer(cloudRoom.code, user.uid, {
+          score: selfPlayer.score + (willElim ? 250 : 50),
+          ...(willElim ? { kills: selfPlayer.kills + 1 } : {}),
+        });
+      }
+      setLastTagStatus(
+        willElim
+          ? `ELIMINATED ${target.name}!`
+          : `HIT ${target.name} -${dmg}${isCrit ? ' CRIT' : ''}`
+      );
+      window.setTimeout(() => setLastTagStatus(null), 1600);
+    } catch {
+      setLastTagStatus('Tag failed — check connection');
+    } finally {
+      setTagBusy(false);
+    }
+  }, [
+    isCloudMode,
+    user,
+    cloudRoom,
+    cloudPlayers,
+    occlusion,
+    selectedTargetUid,
+    hud.weaponId,
+    loadout.attachments,
+    loadout.playerName,
+  ]);
+
   return (
     <div className="fixed inset-0 w-full h-full overflow-hidden bg-[#090d12]">
       {/* Rear Camera Feed Layer (behind transparent WebGL canvas) */}
@@ -459,6 +731,22 @@ export default function ArenaCanvas() {
         onThermalChange={handleThermalChange}
         onRequestGyro={handleRequestGyro}
       />
+
+      {/* Synchronized Cloud PvP Overlay (Countdown, Detection Reticle, Tag, Victory Podium) */}
+      {isCloudMode && user && (
+        <PvpMatchOverlay
+          cloudRoom={cloudRoom}
+          cloudPlayers={cloudPlayers}
+          selfUid={user.uid}
+          countdownLeft={cloudRoom?.status === 'countdown' ? countdownLeft : 0}
+          occlusion={isCloudMode && hud.cameraActive && cloudRoom?.status === 'playing' ? occlusion : null}
+          selectedTargetUid={selectedTargetUid}
+          onSelectTarget={setSelectedTargetUid}
+          onFireTag={() => void handleFirePvpTag()}
+          tagBusy={tagBusy}
+          lastTagStatus={lastTagStatus}
+        />
+      )}
     </div>
   );
 }

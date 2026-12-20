@@ -71,18 +71,127 @@ export const THERMAL_PROFILES: Record<ThermalProfileId, ThermalProfile> = {
   },
 };
 
+export interface CameraDeviceInfo {
+  deviceId: string;
+  kind: string;
+  label?: string;
+}
+
+export function isLikelyFrontCameraLabel(label?: string): boolean {
+  if (!label) return false;
+  return /\b(front|user|selfie|facetime|inner|true\s*depth)\b/i.test(label);
+}
+
+export function isLikelyRearCameraLabel(label?: string): boolean {
+  if (!label) return false;
+  return /\b(back|rear|environment|world|main|wide|primary|camera\s*0|facing\s*back)\b/i.test(label);
+}
+
+export function pickRearCameraDeviceId(
+  devices: CameraDeviceInfo[],
+  excludeDeviceId?: string | null
+): string | null {
+  const videoInputs = devices.filter(
+    (d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== excludeDeviceId
+  );
+  if (videoInputs.length === 0) return null;
+
+  // Prefer explicitly labeled rear/back cameras and avoid ultra-wide/telephoto if main exists
+  const rearMatches = videoInputs.filter(
+    (d) => isLikelyRearCameraLabel(d.label) && !isLikelyFrontCameraLabel(d.label)
+  );
+  if (rearMatches.length > 0) {
+    const standardRear = rearMatches.filter(
+      (d) => !/\b(ultra[- ]?wide|tele(?:photo)?|macro|depth|dual|triple)\b/i.test(d.label || '')
+    );
+    const pool = standardRear.length > 0 ? standardRear : rearMatches;
+    const primary = pool.find((d) =>
+      /\b(camera\d*\s*0|back\s*camera|main|primary)\b/i.test(d.label || '')
+    );
+    return (primary || pool[0]).deviceId;
+  }
+
+  // Next, pick any camera that is not explicitly a front/selfie lens
+  const nonFront = videoInputs.filter((d) => !isLikelyFrontCameraLabel(d.label));
+  if (nonFront.length > 0) {
+    return nonFront[0].deviceId;
+  }
+
+  return null;
+}
+
 export function getCameraConstraints(profileId: ThermalProfileId): MediaStreamConstraints | null {
   const profile = THERMAL_PROFILES[profileId];
   if (!profile.useCamera) return null;
+  // Use exact: 'environment' with ideal-only dimensions so Android/iOS browsers never
+  // reject a high-res rear sensor and silently fall back to the front selfie camera.
   return {
     audio: false,
     video: {
-      facingMode: { ideal: 'environment' },
-      width: { ideal: profile.cameraWidth, max: profile.cameraWidth },
-      height: { ideal: profile.cameraHeight, max: profile.cameraHeight },
-      frameRate: { ideal: profile.cameraFps, max: profile.cameraFps },
+      facingMode: { exact: 'environment' },
+      width: { ideal: profile.cameraWidth },
+      height: { ideal: profile.cameraHeight },
+      frameRate: { ideal: profile.cameraFps },
     },
   };
+}
+
+export function buildRearCameraConstraintCandidates(
+  profileId: ThermalProfileId,
+  rearDeviceId?: string | null
+): MediaStreamConstraints[] {
+  const profile = THERMAL_PROFILES[profileId];
+  if (!profile.useCamera) return [];
+
+  const candidates: MediaStreamConstraints[] = [];
+
+  if (rearDeviceId) {
+    candidates.push({
+      audio: false,
+      video: {
+        deviceId: { exact: rearDeviceId },
+        width: { ideal: profile.cameraWidth },
+        height: { ideal: profile.cameraHeight },
+        frameRate: { ideal: profile.cameraFps },
+      },
+    });
+    candidates.push({
+      audio: false,
+      video: {
+        deviceId: { exact: rearDeviceId },
+      },
+    });
+  }
+
+  candidates.push({
+    audio: false,
+    video: {
+      facingMode: { exact: 'environment' },
+      width: { ideal: profile.cameraWidth },
+      height: { ideal: profile.cameraHeight },
+      frameRate: { ideal: profile.cameraFps },
+    },
+  });
+
+  candidates.push({
+    audio: false,
+    video: {
+      facingMode: { exact: 'environment' },
+    },
+  });
+
+  // Final fallback for single-camera laptops/desktops with no rear lens
+  candidates.push({
+    audio: false,
+    video: {
+      facingMode: { ideal: 'environment' },
+      width: { ideal: profile.cameraWidth },
+      height: { ideal: profile.cameraHeight },
+      frameRate: { ideal: profile.cameraFps },
+    },
+  });
+
+  return candidates;
 }
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

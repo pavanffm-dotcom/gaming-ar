@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addWeaponHeat,
   applyPlayerDamage,
+  buildRearCameraConstraintCandidates,
   buildWavePlan,
   calculateCombatDamage,
   computeScreenDamageAngle,
@@ -11,6 +12,7 @@ import {
   getCameraConstraints,
   isValidRoomCode,
   normalizeRoomCode,
+  pickRearCameraDeviceId,
   stepShieldRecharge,
   stepWeaponHeat,
 } from './rules';
@@ -24,16 +26,37 @@ test('room code generation, normalization, and validation', () => {
   assert.equal(isValidRoomCode('ab12'), false);
 });
 
-test('thermal camera constraints protect battery in eco mode and disable camera in sim mode', () => {
+test('thermal camera constraints enforce rear camera in eco mode and disable camera in sim mode', () => {
   const eco = getCameraConstraints('eco');
   assert.ok(eco && typeof eco.video === 'object');
   const hd = getCameraConstraints('hd');
   assert.ok(hd && typeof hd.video === 'object');
   const ecoVideo = eco.video as MediaTrackConstraints;
   const hdVideo = hd.video as MediaTrackConstraints;
-  assert.ok((ecoVideo.width as ConstrainULongRange).max! < (hdVideo.width as ConstrainULongRange).max!);
-  assert.equal((ecoVideo.frameRate as ConstrainDoubleRange).max, 30);
+  assert.deepEqual(ecoVideo.facingMode, { exact: 'environment' });
+  assert.deepEqual(hdVideo.facingMode, { exact: 'environment' });
+  assert.ok((ecoVideo.width as ConstrainULongRange).ideal! < (hdVideo.width as ConstrainULongRange).ideal!);
+  assert.equal((ecoVideo.frameRate as ConstrainDoubleRange).ideal, 30);
+  assert.equal((ecoVideo.width as ConstrainULongRange).max, undefined);
   assert.equal(getCameraConstraints('sim'), null);
+
+  const candidates = buildRearCameraConstraintCandidates('eco', 'cam-rear-0');
+  assert.equal((candidates[0].video as MediaTrackConstraints).deviceId && true, true);
+  assert.deepEqual((candidates[2].video as MediaTrackConstraints).facingMode, { exact: 'environment' });
+
+  const picked = pickRearCameraDeviceId(
+    [
+      { deviceId: 'front-1', kind: 'videoinput', label: 'camera2 1, facing front' },
+      { deviceId: 'back-wide', kind: 'videoinput', label: 'camera2 2, facing back ultra wide' },
+      { deviceId: 'back-main', kind: 'videoinput', label: 'camera2 0, facing back' },
+    ],
+    'front-1'
+  );
+  assert.equal(picked, 'back-main');
+  assert.equal(
+    pickRearCameraDeviceId([{ deviceId: 'selfie', kind: 'videoinput', label: 'Front Camera' }], 'selfie'),
+    null
+  );
 });
 
 test('wave planner spawns Hydra Core boss every 3 waves and ramps difficulty', () => {

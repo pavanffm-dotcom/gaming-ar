@@ -652,3 +652,63 @@ export function subscribeCloudEvents(
     }
   );
 }
+
+export async function kickCloudPlayer(params: {
+  code: string;
+  targetUid: string;
+}): Promise<void> {
+  const clean = normalizeRoomCode(params.code);
+  if (!isValidRoomCode(clean) || !params.targetUid) return;
+
+  const roomRef = doc(db, 'rooms', clean);
+  let roomSnap;
+  try {
+    roomSnap = await getDoc(roomRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `rooms/${clean}`);
+  }
+  if (!roomSnap.exists()) return;
+  const room = roomSnap.data() as CloudRoomDoc;
+  if (room.hostUid === params.targetUid) return;
+
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'rooms', clean, 'players', params.targetUid));
+  batch.update(roomRef, {
+    playerCount: Math.max(1, room.playerCount - 1),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `rooms/${clean}/players/${params.targetUid}`);
+  }
+}
+
+export function subscribeOpenCloudRooms(
+  onRooms: (rooms: CloudRoomDoc[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const q = query(
+    collection(db, 'rooms'),
+    where('status', '==', 'waiting'),
+    where('passcode', '==', ''),
+    limit(12)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => d.data() as CloudRoomDoc)
+        .filter((r) => r.playerCount < r.maxPlayers)
+        .sort((a, b) => (b.updatedAt?.toMillis?.() ?? 0) - (a.updatedAt?.toMillis?.() ?? 0));
+      onRooms(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'rooms');
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}

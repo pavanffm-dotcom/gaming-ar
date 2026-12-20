@@ -11,7 +11,9 @@ import {
   Cloud,
   Copy,
   Crosshair,
+  ExternalLink,
   Home,
+  Lock,
   LogIn,
   MapPin,
   Plus,
@@ -23,20 +25,23 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import lobbyHorizon from '@/src/assets/images/tactical_lobby_horizon_1797755332670.jpg';
+import LobbyBackdropStage from '@/src/components/lobby/LobbyBackdropStage';
 import SafetyModal from '@/src/components/lobby/SafetyModal';
 import { useFirebaseAuth } from '@/src/components/providers/FirebaseProvider';
+import AccountCard from '@/src/components/ui/AccountCard';
 import FullscreenButton from '@/src/components/ui/FullscreenButton';
 import {
   createCloudRoom,
   joinCloudRoom,
-  startCloudMatch,
+  startCloudCountdown,
   subscribeCloudPlayers,
   subscribeCloudRoom,
   updateCloudPlayer,
   type CloudPlayerDoc,
   type CloudRoomDoc,
 } from '@/src/lib/cloudRooms';
+import { auth } from '@/src/lib/firebase';
+import { sanitizePasscode } from '@/src/lib/engine/pvpRules';
 import {
   generateRoomCode,
   isValidRoomCode,
@@ -85,8 +90,19 @@ type ActiveModal = 'none' | 'mode' | 'guns' | 'profile' | 'slot' | 'safety';
 
 export default function LobbyPage() {
   const router = useRouter();
-  const { user, authReady, authBusy, authError, signInWithGoogle, clearAuthError } =
-    useFirebaseAuth();
+  const {
+    user,
+    profile,
+    authReady,
+    authBusy,
+    authError,
+    isEmbeddedPreview,
+    signInWithGoogle,
+    signInWithGoogleRedirect,
+    resetAuthBusy,
+    updateCloudProfile,
+    clearAuthError,
+  } = useFirebaseAuth();
 
   const [loadout, setLoadout] = useState<LoadoutConfig>(DEFAULT_LOADOUT);
   const [mode, setMode] = useState<GameMode>('solo');
@@ -94,6 +110,7 @@ export default function LobbyPage() {
 
   // Active room pairing state
   const [roomCode, setRoomCode] = useState<string>('');
+  const [roomPasscode, setRoomPasscode] = useState<string>('');
   const [isCloudRoom, setIsCloudRoom] = useState(false);
   const [cloudRoom, setCloudRoom] = useState<CloudRoomDoc | null>(null);
   const [cloudPlayers, setCloudPlayers] = useState<CloudPlayerDoc[]>([]);
@@ -105,6 +122,8 @@ export default function LobbyPage() {
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [slotStep, setSlotStep] = useState<'choose' | 'join'>('choose');
   const [joinInput, setJoinInput] = useState('');
+  const [createPassInput, setCreatePassInput] = useState('');
+  const [joinPassInput, setJoinPassInput] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -137,6 +156,30 @@ export default function LobbyPage() {
     };
   }, []);
 
+  // Reflect signed-in Firestore profile immediately into lobby HUD
+  useEffect(() => {
+    if (!hydrated || !profile) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setLoadout((prev) => {
+        const next: LoadoutConfig = {
+          ...prev,
+          playerName: profile.displayName || prev.playerName,
+          avatarId: profile.avatarId || prev.avatarId,
+          primaryWeapon: profile.primaryWeapon || prev.primaryWeapon,
+          beamColor: profile.beamColor || prev.beamColor,
+          thermalProfile: profile.thermalProfile || prev.thermalProfile,
+        };
+        saveLoadout(next);
+        return next;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [hydrated, profile]);
+
   // Cloud room listener when active
   useEffect(() => {
     if (!isCloudRoom || !roomCode || !authReady || !user) return;
@@ -144,10 +187,17 @@ export default function LobbyPage() {
       roomCode,
       (docData) => {
         setCloudRoom(docData);
+        if (docData?.passcode) {
+          setRoomPasscode(docData.passcode);
+        }
         if (docData?.mode === 'ffa' || docData?.mode === 'teams') {
           setMode(docData.mode);
         }
-        if (docData && docData.status === 'playing' && !launchedRef.current) {
+        if (
+          docData &&
+          (docData.status === 'countdown' || docData.status === 'playing') &&
+          !launchedRef.current
+        ) {
           launchedRef.current = true;
           createRoomSession(docData.mode, loadout.playerName, docData.code);
           router.push(
@@ -231,6 +281,7 @@ export default function LobbyPage() {
     setLoadout(next);
     saveLoadout(next);
     syncProfileToRoom(next);
+    void updateCloudProfile({ primaryWeapon: id });
   };
 
   const handleSelectAvatar = (id: AvatarId) => {
@@ -238,6 +289,7 @@ export default function LobbyPage() {
     setLoadout(next);
     saveLoadout(next);
     syncProfileToRoom(next);
+    void updateCloudProfile({ avatarId: id });
   };
 
   const handleNameChange = (val: string) => {
@@ -250,6 +302,7 @@ export default function LobbyPage() {
     const next = { ...loadout, thermalProfile: id };
     setLoadout(next);
     saveLoadout(next);
+    void updateCloudProfile({ thermalProfile: id });
   };
 
   const openSlotModal = () => {
@@ -261,10 +314,17 @@ export default function LobbyPage() {
 
   const handleCreateCloudMatch = async () => {
     setModalError(null);
+    const cleanPin = sanitizePasscode(createPassInput);
+    if (createPassInput.trim().length > 0 && cleanPin.length !== 4) {
+      setModalError('Room password must be 4 digits (or leave empty for open room).');
+      return;
+    }
     setBusyAction(true);
     try {
-      const activeUser = user || (await signInWithGoogle());
-      if (!activeUser) return;
+      const activeUser = user || auth.currentUser || (await signInWithGoogle());
+      if (!activeUser) {
+        return;
+      }
       const targetMode: GameMode = mode === 'teams' ? 'teams' : 'ffa';
       const created = await createCloudRoom({
         user: activeUser,
@@ -273,14 +333,23 @@ export default function LobbyPage() {
         avatarId: loadout.avatarId,
         weapon: loadout.primaryWeapon,
         beamHex: BEAM_COLORS[loadout.beamColor].hex,
+        passcode: cleanPin,
       });
       createRoomSession(created.mode, loadout.playerName, created.code);
       setMode(created.mode);
       setIsCloudRoom(true);
       setRoomCode(created.code);
+      setRoomPasscode(created.passcode);
       setActiveModal('none');
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Unable to create cloud room.');
+      const raw = err instanceof Error ? err.message : 'Unable to create cloud room.';
+      setModalError(
+        raw.includes('permission-denied') || raw.includes('PERMISSION_DENIED')
+          ? 'Could not create room (account verification or permissions issue). Sign out and sign in again with Google.'
+          : raw.startsWith('{')
+            ? 'Could not create online room. Please check your connection and try again.'
+            : raw
+      );
     } finally {
       setBusyAction(false);
     }
@@ -317,13 +386,14 @@ export default function LobbyPage() {
           avatarId: loadout.avatarId,
           weapon: loadout.primaryWeapon,
           beamHex: BEAM_COLORS[loadout.beamColor].hex,
+          passcode: sanitizePasscode(joinPassInput),
         });
         createRoomSession(joined.mode, loadout.playerName, joined.code);
         setMode(joined.mode);
         setIsCloudRoom(true);
         setRoomCode(joined.code);
         setActiveModal('none');
-        if (joined.status === 'playing') {
+        if (joined.status === 'countdown' || joined.status === 'playing') {
           launchedRef.current = true;
           router.push(
             `/play?room=${joined.code}&mode=${joined.mode}&thermal=${loadout.thermalProfile}&cloud=1`
@@ -359,7 +429,7 @@ export default function LobbyPage() {
         if (user?.uid !== cloudRoom.hostUid) return;
         setBusyAction(true);
         try {
-          await startCloudMatch(roomCode);
+          await startCloudCountdown(roomCode, 10);
           launchedRef.current = true;
           router.push(
             `/play?room=${roomCode}&mode=${mode}&thermal=${loadout.thermalProfile}&cloud=1`
@@ -370,8 +440,8 @@ export default function LobbyPage() {
         return;
       }
       launchedRef.current = true;
-      roomNetcode.broadcastMatchStart();
-      router.push(`/play?room=${roomCode}&mode=${mode}&thermal=${loadout.thermalProfile}`);
+      roomNetcode.broadcastMatchStart(10);
+      router.push(`/play?room=${roomCode}&mode=${mode}&thermal=${loadout.thermalProfile}&prep=10`);
       return;
     }
 
@@ -439,18 +509,8 @@ export default function LobbyPage() {
 
   return (
     <div className="fixed inset-0 w-full h-full overflow-hidden select-none bg-[#2c3842] text-white">
-      {/* Full-Bleed Daylight Misty Mountain Outpost Backdrop (NO human character) */}
-      <Image
-        src={lobbyHorizon}
-        alt="Open coastal mountain tactical outpost"
-        fill
-        priority
-        sizes="100vw"
-        referrerPolicy="no-referrer"
-        className="object-cover object-center pointer-events-none"
-      />
-      {/* Subtle perimeter edge shading so white & gold lobby chrome reads effortlessly */}
-      <div className="fixed inset-0 pointer-events-none bg-gradient-to-b from-[#17202a]/42 via-transparent to-[#10161d]/55" />
+      {/* Photorealistic Grounded 3D Tactical Operator Stage */}
+      <LobbyBackdropStage />
 
       {/* TOP-CENTER: Minimal Icon Rail (Home · Gunsmith · Heat Mode) */}
       <nav
@@ -601,10 +661,15 @@ export default function LobbyPage() {
           </button>
           <button
             type="button"
-            onClick={() => (user ? router.push('/squad?mode=ffa') : signInWithGoogle())}
+            data-testid="lobby-google-btn"
+            onClick={() => (user ? setActiveModal('profile') : void signInWithGoogle())}
             disabled={authBusy}
-            aria-label={user ? 'Cloud sync connected' : 'Sign in with Google for 2-phone sync'}
-            title={user ? `Synced: ${user.displayName || 'Player'}` : 'Sign in (2 Phones)'}
+            aria-label={user ? 'Open Google account profile' : 'Sign in with Google for 2-phone sync'}
+            title={
+              user
+                ? `Signed in: ${profile?.displayName || user.displayName || user.email || 'Google'}`
+                : 'Sign in with Google'
+            }
             className={`w-8 h-8 rounded-[2px] border flex items-center justify-center cursor-pointer transition-colors ${
               user
                 ? 'bg-emerald-600/80 border-emerald-300/60 text-white'
@@ -965,6 +1030,7 @@ export default function LobbyPage() {
             <h2 className="font-display text-xl font-bold uppercase tracking-wide text-white">
               Player Profile
             </h2>
+            <AccountCard />
             <div className="space-y-2">
               <label htmlFor="profile-name-input" className="block font-mono text-[10px] uppercase text-slate-400">
                 Display Name
@@ -1005,6 +1071,7 @@ export default function LobbyPage() {
               type="button"
               onClick={() => {
                 syncProfileToRoom(loadout);
+                void updateCloudProfile({ displayName: loadout.playerName, avatarId: loadout.avatarId });
                 setActiveModal('none');
               }}
               className="w-full min-h-[42px] rounded-lg bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display font-bold uppercase tracking-wider text-sm cursor-pointer"
@@ -1042,6 +1109,83 @@ export default function LobbyPage() {
 
             {slotStep === 'choose' ? (
               <div className="space-y-2.5">
+                {user ? (
+                  <div className="rounded-lg bg-emerald-500/12 border border-emerald-400/35 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      Signed in: <strong>{profile?.displayName || user.displayName || user.email}</strong>
+                    </span>
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                  </div>
+                ) : (
+                  <div
+                    data-testid="slot-modal-google-box"
+                    className="rounded-xl bg-[#080c12] border border-white/15 p-3 space-y-2"
+                  >
+                    <p className="text-[11px] text-slate-300 leading-snug">
+                      Sign in with Google first to create or join a 2-phone online match:
+                    </p>
+                    <button
+                      type="button"
+                      data-testid="lobby-modal-google-signin"
+                      disabled={authBusy}
+                      onClick={() => void signInWithGoogle()}
+                      className="w-full min-h-[44px] rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-950 font-display text-sm font-bold uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      {authBusy ? 'Opening Google...' : 'Sign in with Google'}
+                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={authBusy}
+                        onClick={() => void signInWithGoogleRedirect()}
+                        className="flex-1 min-h-[34px] rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Full-Page Sign-In
+                      </button>
+                      {authBusy && (
+                        <button
+                          type="button"
+                          onClick={resetAuthBusy}
+                          className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] text-slate-200 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                    {isEmbeddedPreview && (
+                      <p className="text-[10px] text-amber-200 leading-snug">
+                        Tip: In-app previews can block popups. Use Full-Page Sign-In or open this link in Chrome/Safari.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {roomPasscode && roomCode && (
+                  <div className="rounded-lg bg-amber-500/15 border border-amber-400/35 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    Active Room {roomCode} PIN: <strong className="font-mono">{roomPasscode}</strong>
+                  </div>
+                )}
+                <div>
+                  <label
+                    htmlFor="lobby-create-pin-input"
+                    className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-slate-400 mb-1"
+                  >
+                    <Lock className="w-3 h-3 text-amber-300" />
+                    Optional 4-Digit Room PIN
+                  </label>
+                  <input
+                    id="lobby-create-pin-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={createPassInput}
+                    onChange={(e) => setCreatePassInput(sanitizePasscode(e.target.value))}
+                    maxLength={4}
+                    placeholder="Blank = Open public room"
+                    className="w-full min-h-[42px] rounded-lg bg-[#080c12] border border-white/18 px-3 text-center font-mono text-base font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-xs focus:outline-none focus:border-[#F2B705]"
+                  />
+                </div>
                 <button
                   type="button"
                   disabled={busyAction || authBusy}
@@ -1049,7 +1193,7 @@ export default function LobbyPage() {
                   className="w-full min-h-[48px] rounded-lg bg-[#F2B705] hover:bg-[#FFC928] disabled:opacity-60 text-slate-950 font-display font-bold text-base uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Cloud className="w-4 h-4" />
-                  {user ? 'Create Match' : 'Create Match (2 Phones)'}
+                  {user ? 'Create Match (2 Phones)' : 'Sign In & Create Match'}
                 </button>
                 <button
                   type="button"
@@ -1089,6 +1233,15 @@ export default function LobbyPage() {
                   maxLength={4}
                   placeholder="KTQ8"
                   className="w-full min-h-[52px] rounded-lg bg-[#080c12] border border-[#F2B705]/60 px-4 text-center font-mono text-3xl font-bold tracking-[0.35em] uppercase text-white focus:outline-none focus:border-[#F2B705]"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={joinPassInput}
+                  onChange={(e) => setJoinPassInput(sanitizePasscode(e.target.value))}
+                  maxLength={4}
+                  placeholder="4-digit PIN (if required)"
+                  className="w-full min-h-[42px] rounded-lg bg-[#080c12] border border-white/18 px-3 text-center font-mono text-base font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-xs focus:outline-none focus:border-[#F2B705]"
                 />
                 <button
                   type="submit"
