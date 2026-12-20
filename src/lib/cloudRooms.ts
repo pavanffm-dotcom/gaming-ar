@@ -14,9 +14,11 @@ import {
   query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch,
   type Timestamp,
 } from 'firebase/firestore';
+import { isValidPasscode, sanitizePasscode, verifyRoomPasscode } from './engine/pvpRules';
 import { generateRoomCode, isValidRoomCode, normalizeRoomCode, type GameMode } from './engine/rules';
 import { db } from './firebase';
 import { handleFirestoreError, OperationType } from './firestoreErrors';
@@ -29,16 +31,21 @@ import {
 } from './squadSlots';
 import type { WeaponId } from './weapons';
 
-export type CloudRoomStatus = 'waiting' | 'playing' | 'finished';
+export type CloudRoomStatus = 'waiting' | 'countdown' | 'playing' | 'finished';
 
 export interface CloudRoomDoc {
   code: string;
+  passcode: string;
   mode: 'ffa' | 'teams';
   status: CloudRoomStatus;
   hostUid: string;
   hostName: string;
   maxPlayers: number;
   playerCount: number;
+  countdownSeconds: number;
+  matchStartAtMs: number;
+  winnerUid: string;
+  winnerName: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -54,10 +61,25 @@ export interface CloudPlayerDoc {
   beamHex: string;
   score: number;
   hp: number;
+  kills: number;
+  alive: boolean;
+  eliminatedByUid: string;
+  eliminatedByName: string;
   ready: boolean;
   isHost: boolean;
   joinedAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export interface CloudPvpHitDoc {
+  id: string;
+  attackerUid: string;
+  attackerName: string;
+  targetUid: string;
+  weapon: WeaponId;
+  damage: number;
+  isCrit: boolean;
+  createdAt?: Timestamp | null;
 }
 
 export interface CloudTagEventDoc {
@@ -110,7 +132,8 @@ export async function createCloudRoom(params: {
   avatarId: AvatarId;
   weapon: WeaponId;
   beamHex: string;
-}): Promise<{ code: string; mode: 'ffa' | 'teams' }> {
+  passcode?: string;
+}): Promise<{ code: string; mode: 'ffa' | 'teams'; passcode: string }> {
   const mpMode: 'ffa' | 'teams' = params.mode === 'teams' ? 'teams' : 'ffa';
   const maxPlayers = getSquadCapacity(mpMode);
   const safeName = sanitizeDisplayName(params.name, params.user.displayName?.slice(0, 20) || 'Agent-01');
@@ -118,6 +141,11 @@ export async function createCloudRoom(params: {
   const safeAv = clampAvatar(params.avatarId);
   const beam = safeHex(params.beamHex);
   const photoUrl = safePhotoUrl(params.user.photoURL);
+  const cleanPass = sanitizePasscode(params.passcode || '');
+  if (params.passcode && params.passcode.trim().length > 0 && !isValidPasscode(cleanPass)) {
+    throw new Error('Room password must be 4 digits (or leave empty for open room).');
+  }
+  const finalPass = cleanPass.length === 4 ? cleanPass : '';
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = generateRoomCode();
@@ -134,12 +162,17 @@ export async function createCloudRoom(params: {
     const batch = writeBatch(db);
     batch.set(roomRef, {
       code,
+      passcode: finalPass,
       mode: mpMode,
       status: 'waiting',
       hostUid: params.user.uid,
       hostName: safeName.slice(0, 24),
       maxPlayers,
       playerCount: 1,
+      countdownSeconds: 10,
+      matchStartAtMs: 0,
+      winnerUid: '',
+      winnerName: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -155,6 +188,10 @@ export async function createCloudRoom(params: {
       beamHex: beam,
       score: 0,
       hp: 100,
+      kills: 0,
+      alive: true,
+      eliminatedByUid: '',
+      eliminatedByName: '',
       ready: true,
       isHost: true,
       joinedAt: serverTimestamp(),
@@ -163,7 +200,7 @@ export async function createCloudRoom(params: {
 
     try {
       await batch.commit();
-      return { code, mode: mpMode };
+      return { code, mode: mpMode, passcode: finalPass };
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `rooms/${code}`);
     }
@@ -179,6 +216,7 @@ export async function joinCloudRoom(params: {
   avatarId: AvatarId;
   weapon: WeaponId;
   beamHex: string;
+  passcode?: string;
 }): Promise<{ code: string; mode: 'ffa' | 'teams'; status: CloudRoomStatus }> {
   const code = normalizeRoomCode(params.rawCode);
   if (!isValidRoomCode(code)) {
@@ -200,6 +238,10 @@ export async function joinCloudRoom(params: {
   const room = roomSnap.data() as CloudRoomDoc;
   if (room.status === 'finished') {
     throw new Error(`Room ${code} has already ended.`);
+  }
+
+  if (!verifyRoomPasscode(room.passcode || '', params.passcode || '')) {
+    throw new Error('Wrong 4-digit room password. Ask the host for the room PIN.');
   }
 
   const safeName = sanitizeDisplayName(params.name, params.user.displayName?.slice(0, 20) || 'Agent-02');
@@ -237,15 +279,7 @@ export async function joinCloudRoom(params: {
     throw new Error(`Room ${code} is full (${room.maxPlayers}/${room.maxPlayers} players).`);
   }
 
-  // Pick a clean open slot index using existing playerCount fallback
-  let slotIndex = Math.min(room.maxPlayers - 1, Math.max(0, room.playerCount));
-  try {
-    // Only room members can list players; fallback to playerCount when joining fresh
-    const selfSlot = Math.min(room.maxPlayers - 1, Math.max(1, room.playerCount));
-    slotIndex = selfSlot;
-  } catch {
-    slotIndex = Math.min(room.maxPlayers - 1, Math.max(1, room.playerCount));
-  }
+  const slotIndex = Math.min(room.maxPlayers - 1, Math.max(1, room.playerCount));
 
   const batch = writeBatch(db);
   batch.set(playerRef, {
@@ -259,6 +293,10 @@ export async function joinCloudRoom(params: {
     beamHex: beam,
     score: 0,
     hp: 100,
+    kills: 0,
+    alive: true,
+    eliminatedByUid: '',
+    eliminatedByName: '',
     ready: true,
     isHost: false,
     joinedAt: serverTimestamp(),
@@ -281,8 +319,7 @@ export async function joinCloudRoom(params: {
     const others = playersSnap.docs
       .filter((d) => d.id !== params.user.uid)
       .map((d) => d.data() as CloudPlayerDoc);
-    const conflict = others.some((p) => p.slotIndex === slotIndex);
-    if (conflict) {
+    if (others.some((p) => p.slotIndex === slotIndex)) {
       const freeSlot = pickNextOpenSlotIndex(others, room.maxPlayers);
       await updateDoc(playerRef, {
         slotIndex: freeSlot,
@@ -297,7 +334,26 @@ export async function joinCloudRoom(params: {
   return { code, mode: room.mode, status: room.status };
 }
 
-export async function startCloudMatch(code: string): Promise<void> {
+export async function startCloudCountdown(code: string, seconds = 10): Promise<number> {
+  const clean = normalizeRoomCode(code);
+  if (!isValidRoomCode(clean)) return 0;
+  const clamped = Math.max(3, Math.min(30, Math.round(seconds)));
+  const matchStartAtMs = Date.now() + clamped * 1000;
+  try {
+    await updateDoc(doc(db, 'rooms', clean), {
+      status: 'countdown',
+      countdownSeconds: clamped,
+      matchStartAtMs,
+      updatedAt: serverTimestamp(),
+    });
+    return matchStartAtMs;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `rooms/${clean}`);
+  }
+  return 0;
+}
+
+export async function activateCloudMatch(code: string): Promise<void> {
   const clean = normalizeRoomCode(code);
   if (!isValidRoomCode(clean)) return;
   try {
@@ -305,8 +361,26 @@ export async function startCloudMatch(code: string): Promise<void> {
       status: 'playing',
       updatedAt: serverTimestamp(),
     });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `rooms/${clean}`);
+  } catch {
+    // Another player may have already flipped countdown -> playing
+  }
+}
+
+export async function finishCloudMatch(
+  code: string,
+  winner: { uid: string; name: string }
+): Promise<void> {
+  const clean = normalizeRoomCode(code);
+  if (!isValidRoomCode(clean)) return;
+  try {
+    await updateDoc(doc(db, 'rooms', clean), {
+      status: 'finished',
+      winnerUid: winner.uid.slice(0, 128),
+      winnerName: sanitizeDisplayName(winner.name, 'Champion').slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Already finished by another survivor
   }
 }
 
@@ -354,7 +428,24 @@ export async function leaveCloudRoom(params: {
 export async function updateCloudPlayer(
   code: string,
   uid: string,
-  patch: Partial<Pick<CloudPlayerDoc, 'name' | 'avatarId' | 'weapon' | 'beamHex' | 'score' | 'hp' | 'ready' | 'slotIndex' | 'team'>>
+  patch: Partial<
+    Pick<
+      CloudPlayerDoc,
+      | 'name'
+      | 'avatarId'
+      | 'weapon'
+      | 'beamHex'
+      | 'score'
+      | 'hp'
+      | 'kills'
+      | 'alive'
+      | 'eliminatedByUid'
+      | 'eliminatedByName'
+      | 'ready'
+      | 'slotIndex'
+      | 'team'
+    >
+  >
 ): Promise<void> {
   const clean = normalizeRoomCode(code);
   if (!isValidRoomCode(clean) || !uid) return;
@@ -368,6 +459,10 @@ export async function updateCloudPlayer(
   if (patch.beamHex !== undefined) payload.beamHex = safeHex(patch.beamHex);
   if (patch.score !== undefined) payload.score = Math.max(0, Math.min(1000000, Math.round(patch.score)));
   if (patch.hp !== undefined) payload.hp = Math.max(0, Math.min(100, Math.round(patch.hp)));
+  if (patch.kills !== undefined) payload.kills = Math.max(0, Math.min(1000, Math.round(patch.kills)));
+  if (patch.alive !== undefined) payload.alive = Boolean(patch.alive);
+  if (patch.eliminatedByUid !== undefined) payload.eliminatedByUid = patch.eliminatedByUid.slice(0, 128);
+  if (patch.eliminatedByName !== undefined) payload.eliminatedByName = patch.eliminatedByName.slice(0, 20);
   if (patch.ready !== undefined) payload.ready = Boolean(patch.ready);
   if (patch.slotIndex !== undefined) payload.slotIndex = Math.max(0, Math.min(5, Math.floor(patch.slotIndex)));
   if (patch.team !== undefined) payload.team = patch.team;
@@ -378,6 +473,69 @@ export async function updateCloudPlayer(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
+}
+
+export async function sendCloudPvpHit(
+  code: string,
+  user: User,
+  params: {
+    attackerName: string;
+    targetUid: string;
+    weapon: WeaponId;
+    damage: number;
+    isCrit: boolean;
+  }
+): Promise<void> {
+  const clean = normalizeRoomCode(code);
+  if (!isValidRoomCode(clean) || !params.targetUid || params.targetUid === user.uid) return;
+  const path = `rooms/${clean}/hits`;
+  try {
+    await addDoc(collection(db, path), {
+      attackerUid: user.uid,
+      attackerName: sanitizeDisplayName(params.attackerName, 'Agent'),
+      targetUid: params.targetUid,
+      weapon: clampWeapon(params.weapon),
+      damage: Math.max(1, Math.min(200, Math.round(params.damage))),
+      isCrit: Boolean(params.isCrit),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeIncomingPvpHits(
+  code: string,
+  targetUid: string,
+  onHits: (hits: CloudPvpHitDoc[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const clean = normalizeRoomCode(code);
+  if (!isValidRoomCode(clean) || !targetUid) {
+    onHits([]);
+    return () => {};
+  }
+  const path = `rooms/${clean}/hits`;
+  // No orderBy to avoid requiring a composite Firestore index
+  const q = query(collection(db, path), where('targetUid', '==', targetUid), limit(25));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onHits(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<CloudPvpHitDoc, 'id'>),
+        }))
+      );
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
 }
 
 export async function recordCloudTagEvent(
@@ -397,7 +555,7 @@ export async function recordCloudTagEvent(
     await addDoc(collection(db, path), {
       attackerUid: user.uid,
       attackerName: sanitizeDisplayName(params.attackerName, 'Agent'),
-      targetLabel: params.targetLabel.trim().slice(0, 40) || 'Drone',
+      targetLabel: params.targetLabel.trim().slice(0, 40) || 'Target',
       damage: Math.max(1, Math.min(500, Math.round(params.damage))),
       isCrit: Boolean(params.isCrit),
       createdAt: serverTimestamp(),

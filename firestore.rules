@@ -30,8 +30,20 @@ service cloud.firestore {
       return code is string && code.size() == 4 && code.matches('^[A-Z0-9]{4}$');
     }
 
+    function isValidPasscode(pin) {
+      return pin is string && (pin == '' || (pin.size() == 4 && pin.matches('^[0-9]{4}$')));
+    }
+
     function isValidWeapon(w) {
       return w is string && w in ['smg', 'pistol', 'rifle', 'sniper', 'plasma'];
+    }
+
+    function isValidBeamColor(c) {
+      return c is string && c in ['cyan', 'green', 'crimson'];
+    }
+
+    function isValidThermal(t) {
+      return t is string && t in ['eco', 'balanced', 'hd', 'sim'];
     }
 
     function isValidTeam(t) {
@@ -42,23 +54,47 @@ service cloud.firestore {
       return a is string && a in ['cyan', 'amber', 'emerald', 'rose', 'violet', 'slate'];
     }
 
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoUrl', 'avatarId', 'primaryWeapon', 'beamColor', 'thermalProfile', 'matchesPlayed', 'wins', 'kills', 'bestScore', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoUrl', 'avatarId', 'primaryWeapon', 'beamColor', 'thermalProfile', 'matchesPlayed', 'wins', 'kills', 'bestScore', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 20
+        && data.photoUrl is string && data.photoUrl.size() <= 500
+        && (data.photoUrl == '' || data.photoUrl.matches('^https://.*'))
+        && isValidAvatarId(data.avatarId)
+        && isValidWeapon(data.primaryWeapon)
+        && isValidBeamColor(data.beamColor)
+        && isValidThermal(data.thermalProfile)
+        && data.matchesPlayed is number && data.matchesPlayed >= 0 && data.matchesPlayed <= 1000000
+        && data.wins is number && data.wins >= 0 && data.wins <= 1000000
+        && data.kills is number && data.kills >= 0 && data.kills <= 10000000
+        && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 10000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidRoom(data) {
-      return data.keys().hasAll(['code', 'mode', 'status', 'hostUid', 'hostName', 'maxPlayers', 'playerCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['code', 'mode', 'status', 'hostUid', 'hostName', 'maxPlayers', 'playerCount', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['code', 'passcode', 'mode', 'status', 'hostUid', 'hostName', 'maxPlayers', 'playerCount', 'countdownSeconds', 'matchStartAtMs', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'passcode', 'mode', 'status', 'hostUid', 'hostName', 'maxPlayers', 'playerCount', 'countdownSeconds', 'matchStartAtMs', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'])
         && isValidRoomCode(data.code)
+        && isValidPasscode(data.passcode)
         && data.mode is string && data.mode in ['ffa', 'teams']
-        && data.status is string && data.status in ['waiting', 'playing', 'finished']
+        && data.status is string && data.status in ['waiting', 'countdown', 'playing', 'finished']
         && isValidId(data.hostUid)
         && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
         && data.maxPlayers is number && (data.maxPlayers == 4 || data.maxPlayers == 6)
         && data.playerCount is number && data.playerCount >= 1 && data.playerCount <= data.maxPlayers
+        && data.countdownSeconds is number && data.countdownSeconds >= 0 && data.countdownSeconds <= 30
+        && data.matchStartAtMs is number && data.matchStartAtMs >= 0
+        && data.winnerUid is string && data.winnerUid.size() <= 128
+        && data.winnerName is string && data.winnerName.size() <= 24
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidPlayer(data) {
-      return data.keys().hasAll(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'ready', 'isHost', 'joinedAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'ready', 'isHost', 'joinedAt', 'updatedAt'])
+      return data.keys().hasAll(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'isHost', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'isHost', 'joinedAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 20
         && isValidAvatarId(data.avatarId)
@@ -70,10 +106,27 @@ service cloud.firestore {
         && data.beamHex is string && data.beamHex.size() == 7 && data.beamHex.matches('^#[0-9A-Fa-f]{6}$')
         && data.score is number && data.score >= 0 && data.score <= 1000000
         && data.hp is number && data.hp >= 0 && data.hp <= 100
+        && data.kills is number && data.kills >= 0 && data.kills <= 1000
+        && data.alive is bool
+        && data.eliminatedByUid is string && data.eliminatedByUid.size() <= 128
+        && data.eliminatedByName is string && data.eliminatedByName.size() <= 20
         && data.ready is bool
         && data.isHost is bool
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPvpHit(data) {
+      return data.keys().hasAll(['attackerUid', 'attackerName', 'targetUid', 'weapon', 'damage', 'isCrit', 'createdAt'])
+        && data.keys().hasOnly(['attackerUid', 'attackerName', 'targetUid', 'weapon', 'damage', 'isCrit', 'createdAt'])
+        && isValidId(data.attackerUid)
+        && data.attackerName is string && data.attackerName.size() >= 1 && data.attackerName.size() <= 20
+        && isValidId(data.targetUid)
+        && data.targetUid != data.attackerUid
+        && isValidWeapon(data.weapon)
+        && data.damage is number && data.damage >= 1 && data.damage <= 200
+        && data.isCrit is bool
+        && data.createdAt is timestamp;
     }
 
     function isValidEvent(data) {
@@ -91,6 +144,30 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/rooms/$(roomCode)/players/$(request.auth.uid));
     }
 
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarId', 'primaryWeapon', 'beamColor', 'thermalProfile', 'matchesPlayed', 'wins', 'kills', 'bestScore', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
     match /rooms/{roomCode} {
       allow get: if isSignedIn() && isValidRoomCode(roomCode);
       allow list: if isSignedIn() && resource.data.hostUid == request.auth.uid;
@@ -102,6 +179,9 @@ service cloud.firestore {
         && incoming().hostUid == request.auth.uid
         && incoming().status == 'waiting'
         && incoming().playerCount == 1
+        && incoming().matchStartAtMs == 0
+        && incoming().winnerUid == ''
+        && incoming().winnerName == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -110,22 +190,35 @@ service cloud.firestore {
         && isValidRoom(incoming())
         && existing().status != 'finished'
         && incoming().code == existing().code
+        && incoming().passcode == existing().passcode
         && incoming().hostUid == existing().hostUid
         && incoming().mode == existing().mode
         && incoming().maxPlayers == existing().maxPlayers
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Host starts or finishes the match
+          // Action 1: Host starts 10s hide countdown
           (
             existing().hostUid == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-            && (
-              (existing().status == 'waiting' && incoming().status == 'playing')
-              || (existing().status == 'playing' && incoming().status == 'finished')
-            )
+            && existing().status == 'waiting'
+            && incoming().status == 'countdown'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'countdownSeconds', 'matchStartAtMs', 'updatedAt'])
           )
-          // Action 2: New joining player atomically increments playerCount while creating their player doc
+          // Action 2: Any room member transitions countdown -> playing once countdown ends
+          || (
+            isRoomMember(roomCode)
+            && existing().status == 'countdown'
+            && incoming().status == 'playing'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Action 3: Room member finishes match when <= 1 survivor remains (or host ends match)
+          || (
+            (existing().hostUid == request.auth.uid || isRoomMember(roomCode))
+            && (existing().status == 'playing' || existing().status == 'countdown')
+            && incoming().status == 'finished'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerUid', 'winnerName', 'updatedAt'])
+          )
+          // Action 4: New joining player atomically increments playerCount while creating their player doc
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
             && incoming().playerCount == existing().playerCount + 1
@@ -133,7 +226,7 @@ service cloud.firestore {
             && !isRoomMember(roomCode)
             && existsAfter(/databases/$(database)/documents/rooms/$(roomCode)/players/$(request.auth.uid))
           )
-          // Action 3: Leaving member atomically decrements playerCount while deleting their player doc
+          // Action 5: Leaving member atomically decrements playerCount while deleting their player doc
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['playerCount', 'updatedAt'])
             && incoming().playerCount == existing().playerCount - 1
@@ -163,6 +256,10 @@ service cloud.firestore {
           && incoming().uid == request.auth.uid
           && incoming().score == 0
           && incoming().hp == 100
+          && incoming().kills == 0
+          && incoming().alive == true
+          && incoming().eliminatedByUid == ''
+          && incoming().eliminatedByName == ''
           && incoming().joinedAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/rooms/$(roomCode))
@@ -178,7 +275,7 @@ service cloud.firestore {
           && incoming().isHost == existing().isHost
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'ready', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'updatedAt']);
 
         allow delete: if isVerifiedUser()
           && isValidRoomCode(roomCode)
@@ -187,6 +284,21 @@ service cloud.firestore {
             playerUid == request.auth.uid
             || get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid
           );
+      }
+
+      match /hits/{hitId} {
+        allow list: if isSignedIn() && isRoomMember(roomCode);
+        allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(hitId) && isRoomMember(roomCode);
+
+        allow create: if isVerifiedUser()
+          && isValidRoomCode(roomCode)
+          && isValidId(hitId)
+          && isValidPvpHit(incoming())
+          && incoming().attackerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && isRoomMember(roomCode);
+
+        allow update, delete: if false;
       }
 
       match /events/{eventId} {

@@ -414,7 +414,7 @@ export default function ArenaCanvas() {
   }, []);
 
   return (
-    <div className="relative w-screen h-[100dvh] overflow-hidden bg-[#090d12]">
+    <div className="fixed inset-0 w-full h-full overflow-hidden bg-[#090d12]">
       {/* Rear Camera Feed Layer (behind transparent WebGL canvas) */}
       <video
         ref={videoRef}

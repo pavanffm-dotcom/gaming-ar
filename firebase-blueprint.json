@@ -1,138 +1,207 @@
 {
   "entities": {
-    "MatchRoom": {
-      "title": "MatchRoom",
-      "description": "Shared multiplayer room metadata for Free-For-All or 3v3 Teams AR matches.",
-      "type": "object",
-      "properties": {
-        "code": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 4,
-          "pattern": "^[A-Z0-9]{4}$",
-          "description": "Four-character uppercase room join code."
-        },
-        "mode": {
-          "type": "string",
-          "enum": ["ffa", "teams"],
-          "description": "Multiplayer match mode."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["waiting", "playing", "finished"],
-          "description": "Current room lifecycle state."
-        },
-        "hostUid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the room host."
-        },
-        "hostName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 24,
-          "description": "Display handle of the room host."
-        },
-        "maxPlayers": {
-          "type": "number",
-          "description": "Maximum allowed players in this room (4 for ffa, 6 for teams)."
-        },
-        "playerCount": {
-          "type": "number",
-          "description": "Current number of joined players."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when room was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the latest room state update."
-        }
-      },
-      "required": ["code", "mode", "status", "hostUid", "hostName", "maxPlayers", "playerCount", "createdAt", "updatedAt"]
-    },
-    "RoomPlayer": {
-      "title": "RoomPlayer",
-      "description": "Public, non-PII player loadout and live match score inside a room.",
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Persistent player profile and career match stats tied to Google Sign-In (no email or PII stored).",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the player."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": ["cyan", "amber", "emerald", "rose", "violet", "slate"]
+        },
+        "primaryWeapon": {
+          "type": "string",
+          "enum": ["smg", "pistol", "rifle", "sniper", "plasma"]
+        },
+        "beamColor": {
+          "type": "string",
+          "enum": ["cyan", "green", "crimson"]
+        },
+        "thermalProfile": {
+          "type": "string",
+          "enum": ["eco", "balanced", "hd", "sim"]
+        },
+        "matchesPlayed": { "type": "number" },
+        "wins": { "type": "number" },
+        "kills": { "type": "number" },
+        "bestScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoUrl",
+        "avatarId",
+        "primaryWeapon",
+        "beamColor",
+        "thermalProfile",
+        "matchesPlayed",
+        "wins",
+        "kills",
+        "bestScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Shared multiplayer room metadata with optional 4-digit passcode and synchronized 10s hide countdown.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]{4}$"
+        },
+        "passcode": {
+          "type": "string",
+          "maxLength": 4,
+          "pattern": "^(|[0-9]{4})$",
+          "description": "Optional 4-digit casual room PIN (empty string means open room)."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ffa", "teams"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "countdown", "playing", "finished"]
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "maxPlayers": { "type": "number" },
+        "playerCount": { "type": "number" },
+        "countdownSeconds": { "type": "number" },
+        "matchStartAtMs": { "type": "number" },
+        "winnerUid": { "type": "string", "maxLength": 128 },
+        "winnerName": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "passcode",
+        "mode",
+        "status",
+        "hostUid",
+        "hostName",
+        "maxPlayers",
+        "playerCount",
+        "countdownSeconds",
+        "matchStartAtMs",
+        "winnerUid",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Public, non-PII player loadout, survival state, and live match stats inside a room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "name": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 20,
-          "description": "Public callsign displayed in squad slots."
+          "maxLength": 20
         },
         "avatarId": {
           "type": "string",
-          "enum": ["cyan", "amber", "emerald", "rose", "violet", "slate"],
-          "description": "Selected tactical avatar crest theme."
+          "enum": ["cyan", "amber", "emerald", "rose", "violet", "slate"]
         },
-        "photoUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional public HTTPS avatar URL."
-        },
-        "slotIndex": {
-          "type": "number",
-          "description": "Seated slot index (0..5)."
-        },
-        "team": {
-          "type": "string",
-          "enum": ["ffa", "alpha", "bravo"],
-          "description": "Assigned team side."
-        },
-        "weapon": {
-          "type": "string",
-          "enum": ["smg", "pistol", "rifle", "sniper", "plasma"],
-          "description": "Equipped 3D weapon identifier."
-        },
-        "beamHex": {
-          "type": "string",
-          "minLength": 7,
-          "maxLength": 7,
-          "pattern": "^#[0-9A-Fa-f]{6}$",
-          "description": "Hex color of the player's laser beam."
-        },
-        "score": {
-          "type": "number",
-          "description": "Live match score."
-        },
-        "hp": {
-          "type": "number",
-          "description": "Current player health (0..100)."
-        },
-        "ready": {
-          "type": "boolean",
-          "description": "Lobby ready toggle."
-        },
-        "isHost": {
-          "type": "boolean",
-          "description": "Whether this player created the room."
-        },
-        "joinedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when player joined."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of latest player update."
-        }
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "slotIndex": { "type": "number" },
+        "team": { "type": "string", "enum": ["ffa", "alpha", "bravo"] },
+        "weapon": { "type": "string", "enum": ["smg", "pistol", "rifle", "sniper", "plasma"] },
+        "beamHex": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "score": { "type": "number" },
+        "hp": { "type": "number" },
+        "kills": { "type": "number" },
+        "alive": { "type": "boolean" },
+        "eliminatedByUid": { "type": "string", "maxLength": 128 },
+        "eliminatedByName": { "type": "string", "maxLength": 20 },
+        "ready": { "type": "boolean" },
+        "isHost": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "name", "avatarId", "photoUrl", "slotIndex", "team", "weapon", "beamHex", "score", "hp", "ready", "isHost", "joinedAt", "updatedAt"]
+      "required": [
+        "uid",
+        "name",
+        "avatarId",
+        "photoUrl",
+        "slotIndex",
+        "team",
+        "weapon",
+        "beamHex",
+        "score",
+        "hp",
+        "kills",
+        "alive",
+        "eliminatedByUid",
+        "eliminatedByName",
+        "ready",
+        "isHost",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "PvpHit": {
+      "title": "PvpHit",
+      "description": "Immutable player-vs-player weapon hit claim synced in real time to the target phone.",
+      "type": "object",
+      "properties": {
+        "attackerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "attackerName": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "weapon": { "type": "string", "enum": ["smg", "pistol", "rifle", "sniper", "plasma"] },
+        "damage": { "type": "number" },
+        "isCrit": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["attackerUid", "attackerName", "targetUid", "weapon", "damage", "isCrit", "createdAt"]
     },
     "MatchEvent": {
       "title": "MatchEvent",
@@ -143,46 +212,33 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the firing player."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "attackerName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 20,
-          "description": "Display callsign of the firing player."
-        },
-        "targetLabel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40,
-          "description": "Label of the drone or target hit."
-        },
-        "damage": {
-          "type": "number",
-          "description": "Damage dealt (1..500)."
-        },
-        "isCrit": {
-          "type": "boolean",
-          "description": "Whether the hit struck a weak point."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the event was recorded."
-        }
+        "attackerName": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "targetLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "damage": { "type": "number" },
+        "isCrit": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["attackerUid", "attackerName", "targetLabel", "damage", "isCrit", "createdAt"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only persistent player profile and career stats."
+    },
     "/rooms/{roomCode}": {
       "schema": { "$ref": "#/entities/MatchRoom" },
       "description": "Active multiplayer room documents indexed by 4-character join code."
     },
     "/rooms/{roomCode}/players/{playerUid}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
-      "description": "Joined players (max 6) and their public loadout/score state inside a room."
+      "description": "Joined players (max 6) and their public loadout, HP, kills, and survival state."
+    },
+    "/rooms/{roomCode}/hits/{hitId}": {
+      "schema": { "$ref": "#/entities/PvpHit" },
+      "description": "Immutable real-time PvP damage events addressed to a target player UID."
     },
     "/rooms/{roomCode}/events/{eventId}": {
       "schema": { "$ref": "#/entities/MatchEvent" },

@@ -10,11 +10,13 @@ import {
   Cloud,
   Copy,
   Crown,
+  Lock,
   LogIn,
   LogOut,
   Play,
   Plus,
   Shield,
+  Trophy,
   UserPlus,
   Users,
   X,
@@ -26,13 +28,14 @@ import {
   createCloudRoom,
   joinCloudRoom,
   leaveCloudRoom,
-  startCloudMatch,
+  startCloudCountdown,
   subscribeCloudPlayers,
   subscribeCloudRoom,
   updateCloudPlayer,
   type CloudPlayerDoc,
   type CloudRoomDoc,
 } from '@/src/lib/cloudRooms';
+import { sanitizePasscode } from '@/src/lib/engine/pvpRules';
 import {
   generateRoomCode,
   isValidRoomCode,
@@ -71,8 +74,17 @@ type SlotModalStep = 'choose' | 'join';
 export default function SquadLobby() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, authReady, authBusy, authError, signInWithGoogle, signOutUser, clearAuthError } =
-    useFirebaseAuth();
+  const {
+    user,
+    profile,
+    authReady,
+    authBusy,
+    authError,
+    signInWithGoogle,
+    signOutUser,
+    updateCloudProfile,
+    clearAuthError,
+  } = useFirebaseAuth();
 
   const initialMode: GameMode =
     searchParams.get('mode') === 'teams' ? 'teams' : 'ffa';
@@ -83,6 +95,7 @@ export default function SquadLobby() {
 
   // Active room state (null until player creates or joins a room — P1 sits alone with 3 + slots)
   const [roomCode, setRoomCode] = useState<string>('');
+  const [roomPasscode, setRoomPasscode] = useState<string>('');
   const [isCloudRoom, setIsCloudRoom] = useState(false);
   const [cloudRoom, setCloudRoom] = useState<CloudRoomDoc | null>(null);
   const [cloudPlayers, setCloudPlayers] = useState<CloudPlayerDoc[]>([]);
@@ -94,9 +107,11 @@ export default function SquadLobby() {
   const [modalStep, setModalStep] = useState<SlotModalStep>('choose');
   const [clickedSlotIndex, setClickedSlotIndex] = useState<number>(1);
   const [joinInput, setJoinInput] = useState('');
+  const [createPassInput, setCreatePassInput] = useState('');
+  const [joinPassInput, setJoinPassInput] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'code' | 'link' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'code' | 'pin' | 'link' | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const launchedRef = useRef(false);
@@ -160,10 +175,13 @@ export default function SquadLobby() {
       roomCode,
       (docData) => {
         setCloudRoom(docData);
+        if (docData?.passcode) {
+          setRoomPasscode(docData.passcode);
+        }
         if (docData?.mode === 'ffa' || docData?.mode === 'teams') {
           setMode(docData.mode);
         }
-        if (docData && docData.status === 'playing' && !launchedRef.current) {
+        if (docData && (docData.status === 'countdown' || docData.status === 'playing') && !launchedRef.current) {
           launchedRef.current = true;
           createRoomSession(docData.mode, loadout.playerName, docData.code);
           router.push(`/play?room=${docData.code}&mode=${docData.mode}&thermal=${loadout.thermalProfile}&cloud=1`);
@@ -194,7 +212,7 @@ export default function SquadLobby() {
     const unsubStart = roomNetcode.subscribeMatchStart((msg) => {
       if (launchedRef.current) return;
       launchedRef.current = true;
-      router.push(`/play?room=${msg.room}&mode=${msg.mode}&thermal=${loadout.thermalProfile}`);
+      router.push(`/play?room=${msg.room}&mode=${msg.mode}&thermal=${loadout.thermalProfile}&prep=${msg.countdown ?? 10}`);
     });
 
     roomNetcode.join({
@@ -259,6 +277,7 @@ export default function SquadLobby() {
     setLoadout(next);
     saveLoadout(next);
     pushProfileUpdate(next);
+    void updateCloudProfile({ primaryWeapon: id });
   };
 
   const handleSelectAvatar = (id: AvatarId) => {
@@ -266,6 +285,7 @@ export default function SquadLobby() {
     setLoadout(next);
     saveLoadout(next);
     pushProfileUpdate(next);
+    void updateCloudProfile({ avatarId: id });
   };
 
   const handleNameChange = (val: string) => {
@@ -285,6 +305,11 @@ export default function SquadLobby() {
 
   const handleCreateCloudMatch = async () => {
     setActionError(null);
+    const cleanedPass = sanitizePasscode(createPassInput);
+    if (createPassInput.trim().length > 0 && cleanedPass.length !== 4) {
+      setActionError('Room password must be 4 digits (or leave empty for open room).');
+      return;
+    }
     setBusyAction(true);
     try {
       let activeUser = user;
@@ -302,12 +327,18 @@ export default function SquadLobby() {
         avatarId: loadout.avatarId,
         weapon: loadout.primaryWeapon,
         beamHex: BEAM_COLORS[loadout.beamColor].hex,
+        passcode: cleanedPass,
       });
       createRoomSession(created.mode, loadout.playerName, created.code);
       setIsCloudRoom(true);
       setRoomCode(created.code);
+      setRoomPasscode(created.passcode);
       setModalOpen(false);
-      setStatusNotice(`Room ${created.code} created! Share this code with your friend.`);
+      setStatusNotice(
+        created.passcode
+          ? `Room ${created.code} created! Share code + PIN ${created.passcode}.`
+          : `Room ${created.code} created! Share this code with your friend.`
+      );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to create cloud room.');
     } finally {
@@ -347,6 +378,7 @@ export default function SquadLobby() {
           avatarId: loadout.avatarId,
           weapon: loadout.primaryWeapon,
           beamHex: BEAM_COLORS[loadout.beamColor].hex,
+          passcode: sanitizePasscode(joinPassInput),
         });
         createRoomSession(joined.mode, loadout.playerName, joined.code);
         setMode(joined.mode);
@@ -354,7 +386,7 @@ export default function SquadLobby() {
         setRoomCode(joined.code);
         setModalOpen(false);
         setStatusNotice(`Joined room ${joined.code}!`);
-        if (joined.status === 'playing') {
+        if (joined.status === 'countdown' || joined.status === 'playing') {
           launchedRef.current = true;
           router.push(`/play?room=${joined.code}&mode=${joined.mode}&thermal=${loadout.thermalProfile}&cloud=1`);
         }
@@ -393,6 +425,7 @@ export default function SquadLobby() {
         avatarId: loadout.avatarId,
         weapon: loadout.primaryWeapon,
         beamHex: BEAM_COLORS[loadout.beamColor].hex,
+        passcode: sanitizePasscode(joinPassInput),
       });
       createRoomSession(joined.mode, loadout.playerName, joined.code);
       setMode(joined.mode);
@@ -428,14 +461,16 @@ export default function SquadLobby() {
     setStatusNotice(null);
   };
 
-  const handleCopy = async (kind: 'code' | 'link') => {
+  const handleCopy = async (kind: 'code' | 'pin' | 'link') => {
     if (!roomCode) return;
     const text =
       kind === 'code'
         ? roomCode
-        : typeof window !== 'undefined'
-          ? `${window.location.origin}/squad?mode=${mode}&room=${roomCode}`
-          : roomCode;
+        : kind === 'pin'
+          ? roomPasscode
+          : typeof window !== 'undefined'
+            ? `${window.location.origin}/squad?mode=${mode}&room=${roomCode}`
+            : roomCode;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(kind);
@@ -458,7 +493,7 @@ export default function SquadLobby() {
       if (amHost) {
         setBusyAction(true);
         try {
-          await startCloudMatch(roomCode);
+          await startCloudCountdown(roomCode, 10);
           launchedRef.current = true;
           router.push(`/play?room=${roomCode}&mode=${mode}&thermal=${loadout.thermalProfile}&cloud=1`);
         } catch (err) {
@@ -470,10 +505,10 @@ export default function SquadLobby() {
       return;
     }
 
-    // Local BroadcastChannel match start syncs all joined tabs immediately
+    // Local BroadcastChannel match start syncs all joined tabs immediately with 10s hide countdown
     launchedRef.current = true;
-    roomNetcode.broadcastMatchStart();
-    router.push(`/play?room=${roomCode}&mode=${mode}&thermal=${loadout.thermalProfile}`);
+    roomNetcode.broadcastMatchStart(10);
+    router.push(`/play?room=${roomCode}&mode=${mode}&thermal=${loadout.thermalProfile}&prep=10`);
   };
 
   const occupants = useMemo<SquadOccupant[]>(() => {
@@ -589,18 +624,23 @@ export default function SquadLobby() {
               className="hidden sm:flex min-h-[38px] px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-xs font-medium text-emerald-200 items-center gap-2 cursor-pointer"
             >
               <Cloud className="w-3.5 h-3.5 text-emerald-300" />
-              <span className="max-w-[110px] truncate">{user.displayName || 'Synced'}</span>
+              <span className="max-w-[110px] truncate">{profile?.displayName || user.displayName || 'Synced'}</span>
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-300">
+                <Trophy className="w-3 h-3" />
+                {profile?.wins ?? 0}
+              </span>
               <LogOut className="w-3 h-3 opacity-75" />
             </button>
           ) : (
             <button
               type="button"
+              data-testid="squad-google-signin"
               onClick={signInWithGoogle}
               disabled={authBusy}
-              className="min-h-[38px] px-3 rounded-lg bg-cyan-500/18 hover:bg-cyan-500/28 border border-cyan-400/50 text-xs font-semibold text-cyan-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="min-h-[38px] px-3 rounded-lg bg-white hover:bg-slate-100 text-xs font-display font-bold uppercase tracking-wide text-slate-950 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign In (2 Phones)</span>
+              <span className="hidden sm:inline">Sign in with Google</span>
               <span className="sm:hidden">Sign In</span>
             </button>
           )}
@@ -624,9 +664,15 @@ export default function SquadLobby() {
                 </div>
                 <div
                   data-testid="squad-room-code"
-                  className="font-mono text-3xl sm:text-4xl font-bold tracking-[0.26em] text-white tabular-nums mt-0.5"
+                  className="flex items-center gap-2.5 font-mono text-3xl sm:text-4xl font-bold tracking-[0.26em] text-white tabular-nums mt-0.5"
                 >
-                  {roomCode}
+                  <span>{roomCode}</span>
+                  {roomPasscode && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/20 border border-amber-400/45 text-xs tracking-widest text-amber-200">
+                      <Lock className="w-3 h-3" />
+                      {roomPasscode}
+                    </span>
+                  )}
                 </div>
               </div>
               {statusNotice && (
@@ -645,6 +691,16 @@ export default function SquadLobby() {
                 {copiedKey === 'code' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedKey === 'code' ? 'Copied' : 'Copy Code'}
               </button>
+              {roomPasscode && (
+                <button
+                  type="button"
+                  onClick={() => handleCopy('pin')}
+                  className="min-h-[38px] px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/45 text-xs font-semibold text-amber-100 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedKey === 'pin' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Lock className="w-3.5 h-3.5" />}
+                  {copiedKey === 'pin' ? 'PIN Copied' : `Copy PIN`}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleCopy('link')}
@@ -948,6 +1004,26 @@ export default function SquadLobby() {
 
             {modalStep === 'choose' ? (
               <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="squad-create-pass-input"
+                    className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-slate-400 mb-1"
+                  >
+                    <Lock className="w-3 h-3 text-amber-300" />
+                    Optional 4-Digit Room Password
+                  </label>
+                  <input
+                    id="squad-create-pass-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={createPassInput}
+                    onChange={(e) => setCreatePassInput(sanitizePasscode(e.target.value))}
+                    maxLength={4}
+                    placeholder="Blank = Open room"
+                    className="w-full min-h-[44px] rounded-xl bg-[#070b10] border border-white/18 px-3 text-center font-mono text-base font-bold tracking-[0.3em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-xs focus:outline-none focus:border-cyan-400"
+                  />
+                </div>
+
                 <button
                   type="button"
                   data-testid="modal-create-match"
@@ -1007,6 +1083,23 @@ export default function SquadLobby() {
                   />
                 </div>
 
+                <div>
+                  <label htmlFor="modal-room-pass-input" className="flex items-center gap-1 text-[11px] font-mono uppercase text-slate-400 mb-1.5">
+                    <Lock className="w-3 h-3 text-amber-300" />
+                    4-Digit Password (if required)
+                  </label>
+                  <input
+                    id="modal-room-pass-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={joinPassInput}
+                    onChange={(e) => setJoinPassInput(sanitizePasscode(e.target.value))}
+                    maxLength={4}
+                    placeholder="Leave blank if open"
+                    className="w-full min-h-[44px] rounded-xl bg-[#070b10] border border-white/18 px-4 text-center font-mono text-base font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-xs focus:outline-none focus:border-cyan-300"
+                  />
+                </div>
+
                 {user ? (
                   <button
                     type="submit"
@@ -1021,10 +1114,10 @@ export default function SquadLobby() {
                       type="button"
                       disabled={busyAction || authBusy}
                       onClick={handleJoinWithGoogle}
-                      className="w-full min-h-[50px] rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:opacity-60 text-slate-950 font-display font-bold text-sm uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full min-h-[50px] rounded-xl bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-950 font-display font-bold text-sm uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <LogIn className="w-4 h-4" />
-                      {authBusy ? 'Signing In...' : 'Sign In & Join (2 Phones)'}
+                      {authBusy ? 'Signing In...' : 'Sign in with Google & Join'}
                     </button>
                     <button
                       type="submit"

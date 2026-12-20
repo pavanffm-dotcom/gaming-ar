@@ -25,6 +25,9 @@ export default function FullscreenButton({ compact = false, className = '' }: Fu
     const sync = () => {
       const doc = document as FullscreenDoc;
       setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+      window.dispatchEvent(new Event('resize'));
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
+      window.setTimeout(() => window.dispatchEvent(new Event('resize')), 320);
     };
     sync();
     document.addEventListener('fullscreenchange', sync);

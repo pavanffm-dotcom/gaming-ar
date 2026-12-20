@@ -5,6 +5,7 @@ import {
   Bomb,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Crosshair,
   Pause,
   Play,
@@ -283,8 +284,11 @@ export default function HudOverlay({
             </div>
           </div>
 
-          {/* TOP-LEFT: Circular Pause Button + Match Timer + Cover & Fullscreen micro-buttons */}
-          <div className="fixed top-3.5 left-4 safe-pt flex items-center gap-3 pointer-events-auto z-30">
+          {/* TOP-LEFT: Circular Pause Button + Match Timer + Cover + Gyro + Fullscreen micro-buttons */}
+          <div
+            className="fixed top-3.5 safe-pt flex items-center gap-2.5 pointer-events-auto z-30"
+            style={{ left: 'max(1rem, env(safe-area-inset-left))' }}
+          >
             <button
               type="button"
               tabIndex={-1}
@@ -320,6 +324,27 @@ export default function HudOverlay({
               }`}
             >
               <Shield className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                if (hud.gyroActive) {
+                  onCalibrate();
+                } else {
+                  onRequestGyro();
+                }
+              }}
+              aria-label={hud.gyroActive ? 'Recenter AR gyro view' : 'Enable AR gyroscope'}
+              title={hud.gyroActive ? 'Gyro active — tap to recenter enemies in front of you' : 'Enable AR Gyroscope'}
+              className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors cursor-pointer ${
+                hud.gyroActive
+                  ? 'bg-emerald-500/85 text-slate-950 border-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                  : 'bg-[#1e242b]/65 hover:bg-[#1e242b]/90 text-white/90 border-white/35'
+              }`}
+            >
+              <Compass className="w-4 h-4" />
             </button>
             <FullscreenButton
               compact
@@ -361,7 +386,10 @@ export default function HudOverlay({
           )}
 
           {/* LEFT EDGE: Vertical White Health Bar + Numeric Value */}
-          <div className="fixed left-4 sm:left-6 top-24 sm:top-24 [@media(max-height:500px)]:top-[72px] flex flex-col items-center gap-1.5 pointer-events-none">
+          <div
+            className="fixed top-24 sm:top-24 [@media(max-height:500px)]:top-[72px] flex flex-col items-center gap-1.5 pointer-events-none"
+            style={{ left: 'max(1rem, env(safe-area-inset-left))' }}
+          >
             <span
               data-testid="hud-hp"
               className="font-display text-base sm:text-lg font-bold leading-none tabular-nums text-white"
@@ -412,7 +440,10 @@ export default function HudOverlay({
           </div>
 
           {/* BOTTOM-LEFT: Large Circular AIM Button */}
-          <div className="fixed left-5 sm:left-10 bottom-11 sm:bottom-8 [@media(max-height:500px)]:bottom-6 safe-pb pointer-events-auto">
+          <div
+            className="fixed bottom-11 sm:bottom-8 [@media(max-height:500px)]:bottom-6 safe-pb pointer-events-auto"
+            style={{ left: 'max(1.25rem, env(safe-area-inset-left))' }}
+          >
             <button
               type="button"
               tabIndex={-1}
@@ -433,7 +464,10 @@ export default function HudOverlay({
           </div>
 
           {/* RIGHT EDGE: Ammo Counter + Segmented Vertical Bar + Reserve Mag Icons */}
-          <div className="fixed right-4 sm:right-6 top-20 sm:top-16 [@media(max-height:500px)]:top-4 flex flex-col items-end gap-1.5 pointer-events-none">
+          <div
+            className="fixed top-20 sm:top-16 [@media(max-height:500px)]:top-4 flex flex-col items-end gap-1.5 pointer-events-none"
+            style={{ right: 'max(1rem, env(safe-area-inset-right))' }}
+          >
             <div
               data-testid="hud-ammo"
               className="font-display font-bold leading-none tabular-nums text-white flex items-baseline gap-0.5"
@@ -499,7 +533,10 @@ export default function HudOverlay({
           </div>
 
           {/* BOTTOM-RIGHT: Large Circular FIRE Button */}
-          <div className="fixed right-5 sm:right-10 bottom-11 sm:bottom-8 [@media(max-height:500px)]:bottom-6 safe-pb pointer-events-auto">
+          <div
+            className="fixed bottom-11 sm:bottom-8 [@media(max-height:500px)]:bottom-6 safe-pb pointer-events-auto"
+            style={{ right: 'max(1.25rem, env(safe-area-inset-right))' }}
+          >
             <button
               type="button"
               tabIndex={-1}

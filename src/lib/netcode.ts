@@ -24,7 +24,7 @@ export type NetMessage =
   | { type: 'presence:announce'; player: PeerPlayer; room: string; mode: GameMode }
   | { type: 'presence:leave'; playerId: string; room: string }
   | { type: 'score:update'; playerId: string; name: string; score: number; hp?: number; weapon?: string; avatarId?: AvatarId; room: string }
-  | { type: 'match:start'; room: string; mode: GameMode; hostId: string }
+  | { type: 'match:start'; room: string; mode: GameMode; hostId: string; countdown?: number }
   | {
       type: 'tag:event';
       room: string;
@@ -256,13 +256,14 @@ export class RoomNetcode {
     });
   }
 
-  public broadcastMatchStart(): void {
+  public broadcastMatchStart(countdown = 10): void {
     if (!this.selfPlayer) return;
     this.sendRaw({
       type: 'match:start',
       room: this.room,
       mode: this.mode,
       hostId: this.selfPlayer.id,
+      countdown,
     });
   }
 

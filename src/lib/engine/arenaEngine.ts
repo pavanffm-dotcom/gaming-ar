@@ -22,6 +22,12 @@ import {
   type EnemyVisualRefs,
 } from './models';
 import {
+  applyCalibrationAndDrag,
+  computeDeviceQuaternion,
+  extractWorldYaw,
+  readScreenOrientationDeg,
+} from './orientationMath';
+import {
   addWeaponHeat,
   applyPlayerDamage,
   buildDefaultCoverWalls,
@@ -273,9 +279,16 @@ export class ArenaEngine {
   private yaw = 0;
   private pitch = 0;
   private calibratedYaw = 0;
-  private calibratedGyroAlpha: number | null = null;
+  private gyroYawOffset = 0;
+  private gyroCalibrated = false;
   private gyroEnabled = false;
+  private gyroAutoDisabledByUser = false;
   private latestGyro: { alpha: number; beta: number; gamma: number } | null = null;
+  private screenAngleDeg = 0;
+  private gyroRawQuat = new THREE.Quaternion();
+  private gyroTargetQuat = new THREE.Quaternion();
+  private gyroShakeQuat = new THREE.Quaternion();
+  private pendingResizeTimers: number[] = [];
   private dragActive = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -799,20 +812,37 @@ export class ArenaEngine {
 
   public setGyroEnabled(enabled: boolean): void {
     this.gyroEnabled = enabled;
+    this.gyroAutoDisabledByUser = !enabled;
+    this.screenAngleDeg = readScreenOrientationDeg();
     if (enabled && this.latestGyro) {
-      this.calibratedGyroAlpha = this.latestGyro.alpha;
+      computeDeviceQuaternion(this.latestGyro, this.screenAngleDeg, this.gyroRawQuat);
+      this.gyroYawOffset = -extractWorldYaw(this.gyroRawQuat);
+      this.gyroCalibrated = true;
+      this.yaw = 0;
+      this.pitch = 0;
+      this.calibratedYaw = 0;
+    } else if (!enabled) {
+      this.gyroCalibrated = false;
     }
     this.pushHud(true);
   }
 
   public calibrateCenter(): void {
-    this.calibratedYaw = this.yaw;
-    if (this.latestGyro) {
-      this.calibratedGyroAlpha = this.latestGyro.alpha;
-    } else {
+    this.screenAngleDeg = readScreenOrientationDeg();
+    if (this.gyroEnabled && this.latestGyro) {
+      computeDeviceQuaternion(this.latestGyro, this.screenAngleDeg, this.gyroRawQuat);
+      this.gyroYawOffset = -extractWorldYaw(this.gyroRawQuat);
+      this.gyroCalibrated = true;
       this.yaw = 0;
       this.pitch = 0;
       this.calibratedYaw = 0;
+    } else {
+      this.calibratedYaw = this.yaw;
+      if (!this.latestGyro) {
+        this.yaw = 0;
+        this.pitch = 0;
+        this.calibratedYaw = 0;
+      }
     }
     this.showBanner('Center Calibrated', 1.4);
     this.pushHud(true);
@@ -849,6 +879,12 @@ export class ArenaEngine {
     this.yaw = 0;
     this.pitch = 0;
     this.calibratedYaw = 0;
+    this.screenAngleDeg = readScreenOrientationDeg();
+    if (this.gyroEnabled && this.latestGyro) {
+      computeDeviceQuaternion(this.latestGyro, this.screenAngleDeg, this.gyroRawQuat);
+      this.gyroYawOffset = -extractWorldYaw(this.gyroRawQuat);
+      this.gyroCalibrated = true;
+    }
     this.resetAmmo();
     this.clearPools();
     this.spawnWave(1);
@@ -1023,7 +1059,7 @@ export class ArenaEngine {
       const visual = buildScoutDrone();
       const idx = spawnIdx++;
       const radius = 10.2 + (i % 2) * 3.0;
-      const height = 2.0 + (i % 3) * 0.65;
+      const height = 1.6 + (i % 3) * 0.35;
       const { pos, angle } = pickForwardArcSpawn(
         this.calibratedYaw,
         idx,
@@ -1072,7 +1108,7 @@ export class ArenaEngine {
       const visual = buildHeavyShieldDrone();
       const idx = spawnIdx++;
       const radius = 12.8 + (i % 2) * 2.2;
-      const height = 2.4 + (i % 2) * 0.7;
+      const height = 1.85 + (i % 2) * 0.45;
       const { pos, angle } = pickForwardArcSpawn(
         this.calibratedYaw,
         idx,
@@ -1440,25 +1476,12 @@ export class ArenaEngine {
       if (this.bannerTimer <= 0) this.bannerText = null;
     }
 
-    // Camera keyboard & gyro updates
+    // Camera keyboard & gyro updates (drag/keys add smoothly on top of world-space gyro)
     const turnSpeed = 1.95;
     if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) this.yaw += turnSpeed * dt;
     if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) this.yaw -= turnSpeed * dt;
     if (this.keys.has('ArrowUp') || this.keys.has('KeyW')) this.pitch += turnSpeed * 0.7 * dt;
     if (this.keys.has('ArrowDown') || this.keys.has('KeyS')) this.pitch -= turnSpeed * 0.7 * dt;
-
-    if (this.gyroEnabled && this.latestGyro) {
-      const targetYaw = THREE.MathUtils.degToRad(
-        this.latestGyro.alpha - (this.calibratedGyroAlpha ?? this.latestGyro.alpha)
-      );
-      const targetPitch = THREE.MathUtils.clamp(
-        THREE.MathUtils.degToRad(this.latestGyro.beta - 78),
-        -1.05,
-        1.05
-      );
-      this.yaw = THREE.MathUtils.damp(this.yaw, targetYaw, 10, dt);
-      this.pitch = THREE.MathUtils.damp(this.pitch, targetPitch, 10, dt);
-    }
 
     this.pitch = THREE.MathUtils.clamp(this.pitch, -1.05, 1.05);
 
@@ -1468,8 +1491,32 @@ export class ArenaEngine {
     const shakeX = (Math.random() - 0.5) * shake;
     const shakeY = (Math.random() - 0.5) * shake;
 
-    _euler.set(this.pitch + shakeX, this.yaw + shakeY, 0, 'YXZ');
-    this.camera.quaternion.setFromEuler(_euler);
+    if (this.gyroEnabled && this.latestGyro && this.gameState === 'playing') {
+      // True 3D world-locked quaternion tracking (works cleanly in BOTH portrait & landscape)
+      computeDeviceQuaternion(this.latestGyro, this.screenAngleDeg, this.gyroRawQuat);
+      if (!this.gyroCalibrated) {
+        this.gyroYawOffset = -extractWorldYaw(this.gyroRawQuat);
+        this.gyroCalibrated = true;
+      }
+      applyCalibrationAndDrag(
+        this.gyroRawQuat,
+        this.gyroYawOffset,
+        this.yaw,
+        this.pitch,
+        this.gyroTargetQuat
+      );
+      if (shake > 0.0005) {
+        _euler.set(shakeX, shakeY, 0, 'YXZ');
+        this.gyroShakeQuat.setFromEuler(_euler);
+        this.gyroTargetQuat.multiply(this.gyroShakeQuat);
+      }
+      const slerpAlpha = 1 - Math.exp(-18 * dt);
+      this.camera.quaternion.slerp(this.gyroTargetQuat, slerpAlpha);
+    } else {
+      // Desktop mouse/keyboard orbit fallback
+      _euler.set(this.pitch + shakeX, this.yaw + shakeY, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(_euler);
+    }
 
     // Idle camera gently breathes in title mode
     if (this.gameState === 'title') {
@@ -2250,11 +2297,46 @@ export class ArenaEngine {
 
   private onDeviceOrientation = (e: DeviceOrientationEvent): void => {
     if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    if (!Number.isFinite(e.alpha) || !Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
+    this.screenAngleDeg = readScreenOrientationDeg();
     this.latestGyro = { alpha: e.alpha, beta: e.beta, gamma: e.gamma };
-    if (this.gyroEnabled && this.calibratedGyroAlpha === null) {
-      this.calibratedGyroAlpha = e.alpha;
+
+    // Auto-enable real 3D gyro on Android / non-iOS browsers that don't require requestPermission()
+    const devOri = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    const needsPrompt = typeof devOri.requestPermission === 'function';
+    if (!this.gyroEnabled && !this.gyroAutoDisabledByUser && !needsPrompt) {
+      this.gyroEnabled = true;
+      this.pushHud(true);
+    }
+
+    if (this.gyroEnabled && !this.gyroCalibrated) {
+      computeDeviceQuaternion(this.latestGyro, this.screenAngleDeg, this.gyroRawQuat);
+      this.gyroYawOffset = -extractWorldYaw(this.gyroRawQuat);
+      this.gyroCalibrated = true;
     }
   };
+
+  private onOrientationChange = (): void => {
+    this.screenAngleDeg = readScreenOrientationDeg();
+    this.handleResize();
+    this.scheduleDeferredResize();
+  };
+
+  private onFullscreenChange = (): void => {
+    this.screenAngleDeg = readScreenOrientationDeg();
+    this.handleResize();
+    this.scheduleDeferredResize();
+  };
+
+  private scheduleDeferredResize(): void {
+    this.pendingResizeTimers.forEach((id) => window.clearTimeout(id));
+    this.pendingResizeTimers = [
+      window.setTimeout(this.handleResize, 120),
+      window.setTimeout(this.handleResize, 320),
+    ];
+  }
 
   private onWindowBlur = (): void => {
     this.keys.clear();
@@ -2264,19 +2346,35 @@ export class ArenaEngine {
   };
 
   private handleResize = (): void => {
-    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
-    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const vv = window.visualViewport;
+    const w = Math.max(
+      1,
+      Math.round(Math.max(this.container.clientWidth || 0, vv?.width || 0, window.innerWidth || 0))
+    );
+    const h = Math.max(
+      1,
+      Math.round(Math.max(this.container.clientHeight || 0, vv?.height || 0, window.innerHeight || 0))
+    );
+    this.screenAngleDeg = readScreenOrientationDeg();
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.updateBlasterFraming(w / h);
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
   };
 
   private bindEvents(): void {
     const canvas = this.renderer.domElement;
+    this.screenAngleDeg = readScreenOrientationDeg();
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.onOrientationChange);
+    document.addEventListener('fullscreenchange', this.onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.onFullscreenChange);
+    window.screen?.orientation?.addEventListener?.('change', this.onOrientationChange);
     window.addEventListener('deviceorientation', this.onDeviceOrientation);
     canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
@@ -2285,17 +2383,25 @@ export class ArenaEngine {
 
     this.resizeObserver = new ResizeObserver(this.handleResize);
     this.resizeObserver.observe(this.container);
+    this.handleResize();
   }
 
   public dispose(): void {
     this.disposed = true;
     window.cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.timeoutId);
+    this.pendingResizeTimers.forEach((id) => window.clearTimeout(id));
+    this.pendingResizeTimers = [];
 
     const canvas = this.renderer.domElement;
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.onOrientationChange);
+    document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.onFullscreenChange);
+    window.screen?.orientation?.removeEventListener?.('change', this.onOrientationChange);
     window.removeEventListener('deviceorientation', this.onDeviceOrientation);
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);

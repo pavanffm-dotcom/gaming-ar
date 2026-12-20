@@ -438,7 +438,7 @@ export default function LobbyPage() {
   const joinedCount = occupants.length;
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden select-none bg-[#2c3842] text-white">
+    <div className="fixed inset-0 w-full h-full overflow-hidden select-none bg-[#2c3842] text-white">
       {/* Full-Bleed Daylight Misty Mountain Outpost Backdrop (NO human character) */}
       <Image
         src={lobbyHorizon}
@@ -484,7 +484,10 @@ export default function LobbyPage() {
       </nav>
 
       {/* TOP-LEFT: Profile Badge + 4 Squad + Slots + Compact Quick Icons */}
-      <section className="fixed top-2.5 left-2.5 sm:top-3.5 sm:left-4 safe-pt z-20 flex flex-col gap-1.5">
+      <section
+        className="fixed top-2.5 sm:top-3.5 safe-pt z-20 flex flex-col gap-1.5"
+        style={{ left: 'max(0.625rem, env(safe-area-inset-left))' }}
+      >
         {/* Profile Plate */}
         <button
           type="button"
@@ -614,7 +617,10 @@ export default function LobbyPage() {
       </section>
 
       {/* TOP-RIGHT: Room Badge + Fullscreen Button */}
-      <div className="fixed top-2.5 right-2.5 sm:top-3.5 sm:right-4 safe-pt z-20 flex items-center gap-1.5">
+      <div
+        className="fixed top-2.5 sm:top-3.5 safe-pt z-20 flex items-center gap-1.5"
+        style={{ right: 'max(0.625rem, env(safe-area-inset-right))' }}
+      >
         <button
           type="button"
           onClick={openSlotModal}
@@ -634,7 +640,10 @@ export default function LobbyPage() {
       </div>
 
       {/* RIGHT SIDE: Minimal Tactical Card Stack (Loadout + Squad FFA — NO clutter) */}
-      <aside className="fixed top-14 sm:top-16 right-2.5 sm:right-4 z-20 flex flex-col gap-1.5 w-[142px] sm:w-[172px]">
+      <aside
+        className="fixed top-14 sm:top-16 z-20 flex flex-col gap-1.5 w-[142px] sm:w-[172px]"
+        style={{ right: 'max(0.625rem, env(safe-area-inset-right))' }}
+      >
         {/* Small 3-icon toolbar bar (matching reference RP/Chest/Shop header strip) */}
         <div className="grid grid-cols-3 bg-[#1e2630]/85 border border-white/20 rounded-[2px] divide-x divide-white/15">
           <button
@@ -720,7 +729,10 @@ export default function LobbyPage() {
       </aside>
 
       {/* BOTTOM-LEFT: Signature Mode Card + Bright Gold START Button + Micro Status */}
-      <section className="fixed bottom-[54px] sm:bottom-3.5 left-2.5 sm:left-4 safe-pb z-20 flex flex-col gap-1.5 w-[184px] sm:w-[220px]">
+      <section
+        className="fixed bottom-[54px] sm:bottom-3.5 safe-pb z-20 flex flex-col gap-1.5 w-[184px] sm:w-[220px]"
+        style={{ left: 'max(0.625rem, env(safe-area-inset-left))' }}
+      >
         {/* Mode Selector Plate */}
         <button
           type="button"
