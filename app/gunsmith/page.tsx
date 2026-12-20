@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { Check, Play, RotateCcw } from 'lucide-react';
+import FullscreenButton from '@/src/components/ui/FullscreenButton';
 import {
   ATTACHMENT_ORDER,
   ATTACHMENTS,
@@ -93,13 +94,16 @@ export default function GunsmithPage() {
           <span className="text-cyan-300 whitespace-nowrap shrink-0">Gunsmith</span>
         </nav>
 
-        <Link
-          href={`/play?thermal=${loadout.thermalProfile}`}
-          className="min-h-[40px] px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Play className="w-3.5 h-3.5 fill-current" />
-          Deploy
-        </Link>
+        <div className="flex items-center gap-2 shrink-0">
+          <FullscreenButton />
+          <Link
+            href={`/play?thermal=${loadout.thermalProfile}`}
+            className="min-h-[40px] px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            Deploy
+          </Link>
+        </div>
       </header>
 
       <main className="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">

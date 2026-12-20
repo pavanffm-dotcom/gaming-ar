@@ -60,7 +60,15 @@ class TacticalAudioEngine {
     osc.connect(gain);
     gain.connect(ctx.destination);
 
-    if (weapon === 'pistol') {
+    if (weapon === 'smg') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(1180 * pitchJitter, now);
+      osc.frequency.exponentialRampToValueAtTime(290, now + 0.055);
+      gain.gain.setValueAtTime(0.068, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.062);
+      osc.start(now);
+      osc.stop(now + 0.068);
+    } else if (weapon === 'pistol') {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(980 * pitchJitter, now);
       osc.frequency.exponentialRampToValueAtTime(190, now + 0.11);
@@ -76,6 +84,30 @@ class TacticalAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
       osc.start(now);
       osc.stop(now + 0.09);
+    } else if (weapon === 'sniper') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(1640 * pitchJitter, now);
+      osc.frequency.exponentialRampToValueAtTime(72, now + 0.28);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.31);
+      osc.start(now);
+      osc.stop(now + 0.32);
+
+      if (this.noiseBuffer) {
+        const src = ctx.createBufferSource();
+        const filter = ctx.createBiquadFilter();
+        const ng = ctx.createGain();
+        src.buffer = this.noiseBuffer;
+        filter.type = 'highpass';
+        filter.frequency.setValueAtTime(1200, now);
+        ng.gain.setValueAtTime(0.12, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        src.connect(filter);
+        filter.connect(ng);
+        ng.connect(ctx.destination);
+        src.start(now);
+        src.stop(now + 0.2);
+      }
     } else {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(240 * pitchJitter, now);

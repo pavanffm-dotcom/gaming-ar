@@ -1,6 +1,6 @@
 import type { ThermalProfileId } from './engine/rules';
 
-export type WeaponId = 'pistol' | 'rifle' | 'plasma';
+export type WeaponId = 'smg' | 'pistol' | 'rifle' | 'sniper' | 'plasma';
 
 export type AttachmentId = 'overcharged_barrel' | 'cooling_vent' | 'extended_cap';
 
@@ -23,6 +23,7 @@ export interface WeaponSpec {
   splashRadius: number;
   boltLength: number;
   boltRadius: number;
+  previewScale: number;
 }
 
 export interface AttachmentSpec {
@@ -69,63 +70,104 @@ export const BEAM_COLORS: Record<BeamColorId, BeamColorSpec> = {
 };
 
 export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
+  smg: {
+    id: 'smg',
+    name: 'Striker SMG',
+    shortName: 'SMG',
+    role: 'Ultra-fast burst',
+    damage: 20,
+    fireRate: 11.2,
+    magSize: 40,
+    reloadSeconds: 1.25,
+    heatPerShot: 0.042,
+    coolingRate: 0.5,
+    projectileSpeed: 74,
+    spreadRad: 0.028,
+    recoilKick: 0.018,
+    splashRadius: 0,
+    boltLength: 1.35,
+    boltRadius: 0.032,
+    previewScale: 1.18,
+  },
   pistol: {
     id: 'pistol',
     name: 'Pulse Pistol',
     shortName: 'Pistol',
     role: 'Precision sidearm',
-    damage: 24,
-    fireRate: 4.5,
+    damage: 30,
+    fireRate: 5.2,
     magSize: 16,
-    reloadSeconds: 1.05,
-    heatPerShot: 0.085,
-    coolingRate: 0.56,
-    projectileSpeed: 68,
+    reloadSeconds: 1.0,
+    heatPerShot: 0.075,
+    coolingRate: 0.62,
+    projectileSpeed: 72,
     spreadRad: 0.008,
     recoilKick: 0.032,
     splashRadius: 0,
-    boltLength: 1.5,
-    boltRadius: 0.045,
+    boltLength: 1.55,
+    boltRadius: 0.042,
+    previewScale: 1.48,
   },
   rifle: {
     id: 'rifle',
-    name: 'Rapid Rifle',
+    name: 'Viper Rifle',
     shortName: 'Rifle',
-    role: 'Auto sustained fire',
-    damage: 15,
-    fireRate: 9.8,
-    magSize: 36,
+    role: 'Balanced auto carbine',
+    damage: 35,
+    fireRate: 7.4,
+    magSize: 28,
     reloadSeconds: 1.45,
-    heatPerShot: 0.052,
-    coolingRate: 0.44,
-    projectileSpeed: 76,
-    spreadRad: 0.022,
-    recoilKick: 0.024,
+    heatPerShot: 0.064,
+    coolingRate: 0.48,
+    projectileSpeed: 84,
+    spreadRad: 0.014,
+    recoilKick: 0.028,
     splashRadius: 0,
-    boltLength: 1.85,
-    boltRadius: 0.038,
+    boltLength: 1.95,
+    boltRadius: 0.04,
+    previewScale: 1.02,
+  },
+  sniper: {
+    id: 'sniper',
+    name: 'Rail Sniper',
+    shortName: 'Railgun',
+    role: 'Long-range piercer',
+    damage: 50,
+    fireRate: 2.1,
+    magSize: 8,
+    reloadSeconds: 1.65,
+    heatPerShot: 0.22,
+    coolingRate: 0.42,
+    projectileSpeed: 120,
+    spreadRad: 0.002,
+    recoilKick: 0.062,
+    splashRadius: 0,
+    boltLength: 2.8,
+    boltRadius: 0.048,
+    previewScale: 0.88,
   },
   plasma: {
     id: 'plasma',
-    name: 'Plasma Launcher',
+    name: 'Nova Plasma',
     shortName: 'Plasma',
     role: 'Heavy splash cannon',
-    damage: 58,
+    damage: 65,
     fireRate: 1.45,
     magSize: 6,
     reloadSeconds: 1.85,
-    heatPerShot: 0.24,
+    heatPerShot: 0.26,
     coolingRate: 0.36,
-    projectileSpeed: 42,
-    spreadRad: 0.005,
-    recoilKick: 0.075,
-    splashRadius: 3.6,
-    boltLength: 0.72,
-    boltRadius: 0.16,
+    projectileSpeed: 44,
+    spreadRad: 0.004,
+    recoilKick: 0.078,
+    splashRadius: 4.0,
+    boltLength: 0.78,
+    boltRadius: 0.17,
+    previewScale: 0.98,
   },
 };
 
-export const WEAPON_ORDER: WeaponId[] = ['pistol', 'rifle', 'plasma'];
+export const WEAPON_ORDER: WeaponId[] = ['smg', 'pistol', 'rifle', 'sniper', 'plasma'];
 
 export const ATTACHMENTS: Record<AttachmentId, AttachmentSpec> = {
   overcharged_barrel: {
@@ -188,7 +230,7 @@ export function computeEffectiveWeapon(
   weaponId: WeaponId,
   attachments: AttachmentId[]
 ): WeaponSpec {
-  const base = WEAPON_CATALOG[weaponId];
+  const base = WEAPON_CATALOG[weaponId] || WEAPON_CATALOG.rifle;
   let damageMult = 1;
   let coolingMult = 1;
   let heatMult = 1;

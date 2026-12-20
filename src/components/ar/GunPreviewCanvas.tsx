@@ -5,25 +5,27 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { detectSoftwareWebGL } from '@/src/lib/engine/arenaEngine';
 import { buildBlasterModel, createBrushedMetalTexture, type BlasterModelResult } from '@/src/lib/engine/models';
-import type { AttachmentId, BeamColorId, WeaponId } from '@/src/lib/weapons';
+import { WEAPON_CATALOG, type AttachmentId, type BeamColorId, type WeaponId } from '@/src/lib/weapons';
 
 interface GunPreviewCanvasProps {
   weaponId: WeaponId;
   beamColor: BeamColorId;
   attachments: AttachmentId[];
+  compact?: boolean;
 }
 
 export default function GunPreviewCanvas({
   weaponId,
   beamColor,
   attachments,
+  compact = false,
 }: GunPreviewCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const blasterRef = useRef<BlasterModelResult | null>(null);
   const metalTexRef = useRef<THREE.CanvasTexture | null>(null);
   const renderOnceRef = useRef<(() => void) | null>(null);
-  const yawRef = useRef(-1.05);
+  const yawRef = useRef(-1.12);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -31,13 +33,13 @@ export default function GunPreviewCanvas({
 
     const isSw = detectSoftwareWebGL();
     const width = Math.max(1, container.clientWidth || 480);
-    const height = Math.max(1, container.clientHeight || 320);
+    const height = Math.max(1, container.clientHeight || 300);
 
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 20);
-    camera.position.set(0, 0.22, 1.85);
+    const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 20);
+    camera.position.set(0, 0.18, 2.05);
     camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({
@@ -47,7 +49,7 @@ export default function GunPreviewCanvas({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.3;
+    renderer.toneMappingExposure = 1.35;
     renderer.setPixelRatio(isSw ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
@@ -58,21 +60,21 @@ export default function GunPreviewCanvas({
     scene.environment = envTex;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight('#bfdbfe', '#0f172a', 1.25);
+    const hemi = new THREE.HemisphereLight('#dbeafe', '#0f172a', 1.3);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight('#fff7ed', 2.5);
-    key.position.set(3, 4, 4);
+    const key = new THREE.DirectionalLight('#fff7ed', 2.8);
+    key.position.set(3.2, 4.2, 4.5);
     scene.add(key);
-    const rim = new THREE.DirectionalLight('#38bdf8', 1.6);
-    rim.position.set(-4, 2, -3);
+    const rim = new THREE.DirectionalLight('#38bdf8', 2.0);
+    rim.position.set(-4.5, 2.2, -3.5);
     scene.add(rim);
 
-    // Subtle ground halo ring
-    const ringGeo = new THREE.RingGeometry(0.56, 0.585, 48);
+    // Subtle armory turntable rings
+    const ringGeo = new THREE.RingGeometry(0.62, 0.65, 64);
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.36,
       side: THREE.DoubleSide,
     });
     const ring = new THREE.Mesh(ringGeo, ringMat);
@@ -80,7 +82,19 @@ export default function GunPreviewCanvas({
     ring.position.y = -0.34;
     scene.add(ring);
 
-    const metalTex = createBrushedMetalTexture('#2a3441');
+    const innerRingGeo = new THREE.RingGeometry(0.42, 0.435, 48);
+    const innerRingMat = new THREE.MeshBasicMaterial({
+      color: '#64748b',
+      transparent: true,
+      opacity: 0.25,
+      side: THREE.DoubleSide,
+    });
+    const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = -0.345;
+    scene.add(innerRing);
+
+    const metalTex = createBrushedMetalTexture('#334050');
     metalTexRef.current = metalTex;
 
     let dragging = false;
@@ -88,6 +102,7 @@ export default function GunPreviewCanvas({
     let disposed = false;
     let rafId = 0;
     let timeoutId = 0;
+    let spinRafId = 0;
     let busy = false;
     let dirty = false;
 
@@ -137,6 +152,22 @@ export default function GunPreviewCanvas({
     };
     renderOnceRef.current = requestRender;
 
+    // Gentle turntable rotation on hardware GPUs (stays responsive on software WebGL)
+    let lastSpinTs = performance.now();
+    const spinTick = (ts: number) => {
+      if (disposed || isSw) return;
+      const dt = Math.min(0.05, (ts - lastSpinTs) / 1000);
+      lastSpinTs = ts;
+      if (!dragging) {
+        yawRef.current += dt * 0.28;
+        doDraw();
+      }
+      spinRafId = window.requestAnimationFrame(spinTick);
+    };
+    if (!isSw) {
+      spinRafId = window.requestAnimationFrame(spinTick);
+    }
+
     const onDown = (e: PointerEvent) => {
       dragging = true;
       lastX = e.clientX;
@@ -170,17 +201,33 @@ export default function GunPreviewCanvas({
     });
     ro.observe(container);
 
-    // Mount initial weapon centered
-    const built = buildBlasterModel(weaponId, beamColor, attachments, metalTex);
-    built.group.position.set(0.08, -0.02, 0.0);
-    built.group.scale.setScalar(weaponId === 'pistol' ? 1.55 : weaponId === 'rifle' ? 1.1 : 1.05);
-    scene.add(built.group);
-    blasterRef.current = built;
+    const mountWeapon = (wId: WeaponId, color: BeamColorId, mods: AttachmentId[]) => {
+      const built = buildBlasterModel(wId, color, mods, metalTex);
+      const box = new THREE.Box3().setFromObject(built.group);
+      const center = box.getCenter(new THREE.Vector3());
+      built.group.position.sub(center);
+      const wrapper = new THREE.Group();
+      wrapper.add(built.group);
+      // Scale wrapper uniformly so every weapon fits the showcase cleanly
+      wrapper.scale.setScalar(WEAPON_CATALOG[wId].previewScale);
+      scene.add(wrapper);
+      blasterRef.current = {
+        ...built,
+        group: wrapper,
+        dispose: () => {
+          scene.remove(wrapper);
+          built.dispose();
+        },
+      };
+    };
+
+    mountWeapon(weaponId, beamColor, attachments);
     requestRender();
 
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
+      window.cancelAnimationFrame(spinRafId);
       window.clearTimeout(timeoutId);
       dom.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
@@ -190,6 +237,8 @@ export default function GunPreviewCanvas({
       blasterRef.current = null;
       ringGeo.dispose();
       ringMat.dispose();
+      innerRingGeo.dispose();
+      innerRingMat.dispose();
       metalTex.dispose();
       envTex.dispose();
       renderer.dispose();
@@ -203,16 +252,26 @@ export default function GunPreviewCanvas({
 
   useEffect(() => {
     const scene = sceneRef.current;
-    if (!scene) return;
+    if (!scene || !metalTexRef.current) return;
     if (blasterRef.current) {
-      scene.remove(blasterRef.current.group);
       blasterRef.current.dispose();
     }
-    const built = buildBlasterModel(weaponId, beamColor, attachments, metalTexRef.current || undefined);
-    built.group.position.set(0.08, -0.02, 0.0);
-    built.group.scale.setScalar(weaponId === 'pistol' ? 1.55 : weaponId === 'rifle' ? 1.1 : 1.05);
-    scene.add(built.group);
-    blasterRef.current = built;
+    const built = buildBlasterModel(weaponId, beamColor, attachments, metalTexRef.current);
+    const box = new THREE.Box3().setFromObject(built.group);
+    const center = box.getCenter(new THREE.Vector3());
+    built.group.position.sub(center);
+    const wrapper = new THREE.Group();
+    wrapper.add(built.group);
+    wrapper.scale.setScalar(WEAPON_CATALOG[weaponId].previewScale);
+    scene.add(wrapper);
+    blasterRef.current = {
+      ...built,
+      group: wrapper,
+      dispose: () => {
+        scene.remove(wrapper);
+        built.dispose();
+      },
+    };
     renderOnceRef.current?.();
   }, [weaponId, beamColor, attachments]);
 
@@ -220,7 +279,7 @@ export default function GunPreviewCanvas({
     <div
       ref={mountRef}
       data-testid="gunsmith-preview-canvas"
-      className="w-full h-full min-h-[260px] sm:min-h-[340px]"
+      className={`w-full h-full ${compact ? 'min-h-[210px] sm:min-h-[250px]' : 'min-h-[260px] sm:min-h-[340px]'}`}
     />
   );
 }

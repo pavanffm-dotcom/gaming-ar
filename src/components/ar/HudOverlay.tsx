@@ -20,6 +20,7 @@ import type { FloatingDamageEvent, HudSnapshot } from '@/src/lib/engine/arenaEng
 import { THERMAL_PROFILES, type ThermalProfileId } from '@/src/lib/engine/rules';
 import type { NetMessage, PeerPlayer } from '@/src/lib/netcode';
 import { BEAM_COLORS, WEAPON_CATALOG, WEAPON_ORDER, type BeamColorId, type WeaponId } from '@/src/lib/weapons';
+import FullscreenButton from '../ui/FullscreenButton';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
@@ -239,7 +240,7 @@ export default function HudOverlay({
 
           {/* Wave / Action Banner */}
           {hud.bannerText && (
-            <div className="fixed top-36 sm:top-20 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-lg bg-[#090d12]/90 border border-cyan-400/40 font-display text-xs sm:text-sm font-semibold tracking-wide text-cyan-100 whitespace-nowrap">
+            <div className="fixed top-32 sm:top-20 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-lg bg-[#090d12]/92 border border-cyan-400/40 font-display text-xs sm:text-sm font-semibold tracking-wide text-cyan-100 whitespace-nowrap">
               {hud.bannerText}
             </div>
           )}
@@ -261,7 +262,7 @@ export default function HudOverlay({
           )}
 
           {/* Top-Left: HP & Shield */}
-          <div className="fixed top-3 left-3 safe-pt w-40 sm:w-52 bg-[#090d12]/82 border border-white/10 rounded-xl px-3 py-2.5 space-y-1.5">
+          <div className="fixed top-3 left-3 safe-pt w-[132px] sm:w-52 bg-[#090d12]/88 border border-white/10 rounded-xl px-2.5 py-2 sm:px-3 sm:py-2.5 space-y-1 sm:space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 text-slate-300 font-medium">
                 <Heart className="w-3.5 h-3.5 text-rose-400" />
@@ -304,20 +305,20 @@ export default function HudOverlay({
 
           {/* Top-Right: Wave, Score, Room & Utility Buttons */}
           <div className="fixed top-3 right-3 safe-pt flex flex-col items-end gap-2">
-            <div className="bg-[#090d12]/82 border border-white/10 rounded-xl px-3.5 py-2 flex items-center gap-4">
+            <div className="bg-[#090d12]/88 border border-white/10 rounded-xl px-2.5 py-1.5 sm:px-3.5 sm:py-2 flex items-center gap-2.5 sm:gap-4">
               <div className="text-right">
-                <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">
+                <div className="text-[9px] sm:text-[10px] font-mono text-slate-400 uppercase tracking-wider">
                   Wave {hud.wave}
                 </div>
                 <div
                   data-testid="hud-score"
-                  className="font-display text-xl font-bold leading-none tabular-nums text-white"
+                  className="font-display text-lg sm:text-xl font-bold leading-none tabular-nums text-white"
                 >
                   {hud.score}
                 </div>
               </div>
-              <div className="h-7 w-px bg-white/10" />
-              <div className="text-right text-[11px] font-mono leading-tight text-slate-300">
+              <div className="h-6 sm:h-7 w-px bg-white/10" />
+              <div className="text-right text-[10px] sm:text-[11px] font-mono leading-tight text-slate-300">
                 <div>Room {roomCode}</div>
                 <div className="text-cyan-300">
                   {hud.enemiesLeft} left · {hud.combo}x
@@ -325,7 +326,7 @@ export default function HudOverlay({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 pointer-events-auto">
+            <div className="flex items-center gap-1 sm:gap-1.5 pointer-events-auto">
               <button
                 type="button"
                 tabIndex={-1}
@@ -334,10 +335,10 @@ export default function HudOverlay({
                   setShowThermalMenu((v) => !v);
                 }}
                 aria-label="Thermal camera mode"
-                className="min-h-[40px] px-2.5 rounded-lg bg-[#090d12]/85 border border-white/15 hover:border-cyan-400/60 text-xs font-mono text-cyan-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:px-2.5 rounded-lg bg-[#090d12]/88 border border-white/15 hover:border-cyan-400/60 text-xs font-mono text-cyan-200 flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Thermometer className="w-3.5 h-3.5 text-cyan-400" />
-                {THERMAL_PROFILES[hud.thermalProfile].shortLabel}
+                <span className="hidden sm:inline">{THERMAL_PROFILES[hud.thermalProfile].shortLabel}</span>
               </button>
               <button
                 type="button"
@@ -347,7 +348,7 @@ export default function HudOverlay({
                   onCalibrate();
                 }}
                 aria-label="Calibrate center"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-[#090d12]/85 border border-white/15 hover:border-cyan-400/60 text-slate-200 cursor-pointer"
+                className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-lg bg-[#090d12]/88 border border-white/15 hover:border-cyan-400/60 text-slate-200 cursor-pointer"
               >
                 <Crosshair className="w-4 h-4" />
               </button>
@@ -359,10 +360,11 @@ export default function HudOverlay({
                   onToggleMute();
                 }}
                 aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-[#090d12]/85 border border-white/15 hover:border-cyan-400/60 text-slate-200 cursor-pointer"
+                className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-lg bg-[#090d12]/88 border border-white/15 hover:border-cyan-400/60 text-slate-200 cursor-pointer"
               >
                 {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
               </button>
+              <FullscreenButton compact />
               <button
                 type="button"
                 tabIndex={-1}
@@ -371,7 +373,7 @@ export default function HudOverlay({
                   onPauseToggle();
                 }}
                 aria-label="Pause game"
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg bg-[#090d12]/85 border border-white/15 hover:border-cyan-400/60 text-slate-200 cursor-pointer"
+                className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-lg bg-[#090d12]/88 border border-white/15 hover:border-cyan-400/60 text-slate-200 cursor-pointer"
               >
                 <Pause className="w-4 h-4" />
               </button>
@@ -425,9 +427,9 @@ export default function HudOverlay({
             )}
           </div>
 
-          {/* Bottom-Left: Weapon Switcher, Ammo/Heat Gauge & Reload */}
-          <div className="fixed bottom-3 left-3 safe-pb flex flex-col gap-2 pointer-events-auto">
-            <div className="flex items-center gap-1.5">
+          {/* Bottom-Left: 5-Weapon Switcher, Ammo/Heat Gauge & Reload */}
+          <div className="fixed bottom-3 left-3 safe-pb flex flex-col gap-2 pointer-events-auto max-w-[calc(100vw-112px)] sm:max-w-none">
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
               {WEAPON_ORDER.map((id, idx) => {
                 const active = hud.weaponId === id;
                 const w = WEAPON_CATALOG[id];
@@ -440,14 +442,21 @@ export default function HudOverlay({
                       e.currentTarget.blur();
                       onSwitchWeapon(id);
                     }}
-                    className={`min-h-[40px] px-2.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[38px] px-1.5 sm:px-2.5 rounded-lg border text-[10px] sm:text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 flex flex-col items-center justify-center leading-tight ${
                       active
-                        ? 'bg-cyan-500/20 border-cyan-400 text-white'
-                        : 'bg-[#090d12]/80 border-white/15 text-slate-400 hover:text-white'
+                        ? 'bg-[#082f49]/95 border-cyan-400 text-white'
+                        : 'bg-[#090d12]/92 border-white/20 text-slate-200 hover:text-white'
                     }`}
                   >
-                    <span className="font-mono text-[10px] opacity-70 mr-1">{idx + 1}</span>
-                    {w.shortName}
+                    <span>
+                      <span className="font-mono text-[9px] opacity-65 mr-0.5 hidden sm:inline">
+                        {idx + 1}
+                      </span>
+                      {w.shortName}
+                    </span>
+                    <span className="font-mono text-[9px] text-amber-300/90 tabular-nums">
+                      {w.damage}
+                    </span>
                   </button>
                 );
               })}
@@ -612,7 +621,7 @@ export default function HudOverlay({
           </div>
 
           <p className="text-xs text-slate-400 text-center">
-            Drag / Arrows Aim · Space or Fire Trigger · 1-3 Switch Guns · R Reload · E EMP · P Pause
+            Drag / Arrows Aim · Space or Fire Trigger · 1-5 Switch Guns · R Reload · E EMP · P Pause
           </p>
         </div>
       )}

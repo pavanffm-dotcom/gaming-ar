@@ -109,10 +109,18 @@ test('spherical spawn places enemies at requested horizontal distance around for
   assert.ok(Math.abs(right.z) < 0.001);
 });
 
+import { WEAPON_CATALOG, WEAPON_ORDER } from '../weapons';
+
 test('directional damage indicator angles point forward, right, left, and behind', () => {
   const fwd = { x: 0, z: -1 };
   const right = { x: 1, z: 0 };
   assert.ok(Math.abs(computeScreenDamageAngle(fwd, right, { x: 0, y: 1, z: -10 })) < 0.01);
   assert.ok(Math.abs(computeScreenDamageAngle(fwd, right, { x: 10, y: 1, z: 0 }) - Math.PI / 2) < 0.01);
   assert.ok(Math.abs(computeScreenDamageAngle(fwd, right, { x: -10, y: 1, z: 0 }) + Math.PI / 2) < 0.01);
+});
+
+test('arsenal provides 5 distinct guns with stepped damage profiles', () => {
+  assert.equal(WEAPON_ORDER.length, 5);
+  const damages = WEAPON_ORDER.map((id) => WEAPON_CATALOG[id].damage);
+  assert.deepEqual(damages, [20, 30, 35, 50, 65]);
 });

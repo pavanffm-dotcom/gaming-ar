@@ -260,9 +260,15 @@ export class ArenaEngine {
   private bannerTimer = 0;
 
   // Weapon state
-  private ammoMap: Record<WeaponId, number> = { pistol: 16, rifle: 36, plasma: 6 };
-  private heatMap: Record<WeaponId, number> = { pistol: 0, rifle: 0, plasma: 0 };
-  private overheatMap: Record<WeaponId, boolean> = { pistol: false, rifle: false, plasma: false };
+  private ammoMap: Record<WeaponId, number> = { smg: 40, pistol: 16, rifle: 28, sniper: 8, plasma: 6 };
+  private heatMap: Record<WeaponId, number> = { smg: 0, pistol: 0, rifle: 0, sniper: 0, plasma: 0 };
+  private overheatMap: Record<WeaponId, boolean> = {
+    smg: false,
+    pistol: false,
+    rifle: false,
+    sniper: false,
+    plasma: false,
+  };
   private reloading = false;
   private reloadTimer = 0;
   private fireCooldown = 0;
@@ -496,33 +502,50 @@ export class ArenaEngine {
   private buildArenaEnvironment(): THREE.Group {
     const group = new THREE.Group();
 
-    const floorGeo = new THREE.CircleGeometry(46, 48);
+    const floorGeo = new THREE.PlaneGeometry(110, 110);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: this.floorTex,
-      roughness: 0.72,
-      metalness: 0.25,
+      color: '#0b131d',
+      roughness: 0.92,
+      metalness: 0.08,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = 0;
     group.add(floor);
 
-    // Subtle distance rings on floor for AR depth reference
-    for (const r of [6, 12, 18, 26]) {
+    // Clean distance rings on floor for AR depth reference (zero gl.LINES aliasing)
+    for (const r of [8, 14, 22, 30]) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(r - 0.04, r + 0.04, 48),
+        new THREE.RingGeometry(r - 0.06, r + 0.06, 64),
         new THREE.MeshBasicMaterial({
-          color: r === 12 ? '#0ea5e9' : '#334155',
+          color: r === 14 ? '#0ea5e9' : '#334155',
           transparent: true,
-          opacity: r === 12 ? 0.35 : 0.22,
+          opacity: r === 14 ? 0.42 : 0.24,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.02 + r * 0.0005;
+      ring.position.y = 0.02 + r * 0.001;
       group.add(ring);
+    }
+
+    // 8 radial tactical sector spokes leading to perimeter pylons
+    const spokeGeo = new THREE.PlaneGeometry(0.08, 25);
+    const spokeMat = new THREE.MeshBasicMaterial({
+      color: '#1e3a5f',
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      const spoke = new THREE.Mesh(spokeGeo, spokeMat);
+      spoke.rotation.x = -Math.PI / 2;
+      spoke.rotation.z = -a;
+      spoke.position.set(Math.sin(a) * 16.5, 0.015, -Math.cos(a) * 16.5);
+      group.add(spoke);
     }
 
     // Perimeter silhouette pylons for 360-degree orientation cues
@@ -536,7 +559,7 @@ export class ArenaEngine {
     const beaconMat = new THREE.MeshBasicMaterial({
       color: '#06b6d4',
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.78,
     });
 
     const pylonCount = 8;
@@ -553,20 +576,6 @@ export class ArenaEngine {
       b.lookAt(0, 6.2, 0);
       group.add(b);
     }
-
-    // Subtle horizon dome ring for sim-mode landmark orientation
-    const horizon = new THREE.Mesh(
-      new THREE.CylinderGeometry(42, 42, 0.25, 48, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: '#0284c7',
-        transparent: true,
-        opacity: 0.2,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
-    horizon.position.y = 0.5;
-    group.add(horizon);
 
     return group;
   }
@@ -1722,9 +1731,11 @@ export class ArenaEngine {
 
     if (this.gameState !== 'playing') return;
 
-    if (e.code === 'Digit1') this.switchWeapon('pistol');
-    else if (e.code === 'Digit2') this.switchWeapon('rifle');
-    else if (e.code === 'Digit3') this.switchWeapon('plasma');
+    if (e.code === 'Digit1') this.switchWeapon('smg');
+    else if (e.code === 'Digit2') this.switchWeapon('pistol');
+    else if (e.code === 'Digit3') this.switchWeapon('rifle');
+    else if (e.code === 'Digit4') this.switchWeapon('sniper');
+    else if (e.code === 'Digit5') this.switchWeapon('plasma');
     else if (e.code === 'KeyR') this.triggerReload();
     else if (e.code === 'KeyE') this.triggerEmp();
     else if (e.code === 'KeyC') this.calibrateCenter();
