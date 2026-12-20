@@ -110,6 +110,15 @@ test('spherical spawn places enemies at requested horizontal distance around for
 });
 
 import { WEAPON_CATALOG, WEAPON_ORDER } from '../weapons';
+import {
+  buildDefaultCoverWalls,
+  evaluateCameraFrameCover,
+  findFirstWallHit,
+  formatMatchTimer,
+  hasLineOfSight,
+  pickForwardArcSpawn,
+  resolveEnemyWallCollision,
+} from './rules';
 
 test('directional damage indicator angles point forward, right, left, and behind', () => {
   const fwd = { x: 0, z: -1 };
@@ -124,3 +133,49 @@ test('arsenal provides 5 distinct guns with stepped damage profiles', () => {
   const damages = WEAPON_ORDER.map((id) => WEAPON_CATALOG[id].damage);
   assert.deepEqual(damages, [20, 30, 35, 50, 65]);
 });
+
+test('cover walls block line of sight and incoming projectile segments', () => {
+  const walls = buildDefaultCoverWalls();
+  const player = { x: 0, y: 1.55, z: 0 };
+  const behindLeftBarrier = { x: -4.2, y: 1.6, z: -11.5 };
+  const openCenterDrone = { x: 0, y: 2.6, z: -12.0 };
+
+  assert.equal(hasLineOfSight(behindLeftBarrier, player, walls), false);
+  const hit = findFirstWallHit(behindLeftBarrier, player, walls);
+  assert.ok(hit && hit.wall.id === 'left-mid');
+  assert.ok(hit.point.z < -6.8 && hit.point.z > -7.6);
+
+  assert.equal(hasLineOfSight(openCenterDrone, player, walls), true);
+});
+
+test('robot wall collision pushes enemies outside cover barriers', () => {
+  const walls = buildDefaultCoverWalls();
+  const inside = { x: -4.2, y: 1.4, z: -7.2 };
+  const pushed = resolveEnemyWallCollision(inside, 1.0, walls);
+  const left = walls.find((w) => w.id === 'left-mid')!;
+  const clearOutside =
+    pushed.x <= left.minX - 0.99 ||
+    pushed.x >= left.maxX + 0.99 ||
+    pushed.z <= left.minZ - 0.99 ||
+    pushed.z >= left.maxZ + 0.99;
+  assert.equal(clearOutside, true);
+});
+
+test('forward arc spawns stay visible in front half and clear of cover walls', () => {
+  const walls = buildDefaultCoverWalls();
+  for (let i = 0; i < 6; i++) {
+    const { pos } = pickForwardArcSpawn(0, i, 6, 12.5, 2.2, walls);
+    assert.ok(pos.z < 0, `expected enemy ${i} in front (-Z), got z=${pos.z}`);
+    const pushed = resolveEnemyWallCollision(pos, 1.0, walls);
+    assert.ok(Math.abs(pushed.x - pos.x) < 0.01 && Math.abs(pushed.z - pos.z) < 0.01);
+  }
+});
+
+test('match timer formats MM:SS and camera cover heuristic triggers on uniform walls', () => {
+  assert.equal(formatMatchTimer(167.4), '02:47');
+  assert.equal(formatMatchTimer(5), '00:05');
+  assert.equal(formatMatchTimer(-3), '00:00');
+  assert.equal(evaluateCameraFrameCover(9, 2.2), true);
+  assert.equal(evaluateCameraFrameCover(42, 18.5), false);
+});
+

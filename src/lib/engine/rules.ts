@@ -298,3 +298,203 @@ export function computeScreenDamageAngle(
   const rightDot = nx * cameraRightXZ.x + nz * cameraRightXZ.z;
   return Math.atan2(rightDot, forwardDot);
 }
+
+export interface CoverWall {
+  id: string;
+  label: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+function makeWall(
+  id: string,
+  label: string,
+  cx: number,
+  cz: number,
+  width: number,
+  height: number,
+  depth: number
+): CoverWall {
+  return {
+    id,
+    label,
+    minX: cx - width / 2,
+    maxX: cx + width / 2,
+    minY: 0,
+    maxY: height,
+    minZ: cz - depth / 2,
+    maxZ: cz + depth / 2,
+  };
+}
+
+/**
+ * Tactical barricade layout in world space around player origin (0, 1.55, 0) facing -Z.
+ * Leaves center firing lanes clear while providing real flanking cover for bots and player.
+ */
+export function buildDefaultCoverWalls(): CoverWall[] {
+  return [
+    makeWall('left-mid', 'Alpha Barrier', -4.2, -7.2, 3.0, 2.55, 0.6),
+    makeWall('right-mid', 'Bravo Barrier', 4.2, -7.2, 3.0, 2.55, 0.6),
+    makeWall('center-low', 'Mid Bunker', 0, -10.8, 3.4, 1.5, 0.6),
+    makeWall('left-far', 'West Pillar', -8.0, -12.8, 3.4, 3.1, 0.7),
+    makeWall('right-far', 'East Pillar', 8.0, -12.8, 3.4, 3.1, 0.7),
+    makeWall('rear-guard', 'Rear Shield', 0, 6.2, 4.4, 2.5, 0.6),
+  ];
+}
+
+export interface SegmentHit {
+  hit: boolean;
+  t: number; // 0..1 along segment a->b
+  point: Vec3;
+  wall: CoverWall;
+}
+
+/**
+ * Slab-method 3D segment vs AABB intersection for continuous projectile & LOS checks.
+ */
+export function segmentIntersectsWall(a: Vec3, b: Vec3, wall: CoverWall, pad = 0): SegmentHit | null {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+
+  const minX = wall.minX - pad;
+  const maxX = wall.maxX + pad;
+  const minY = wall.minY - pad;
+  const maxY = wall.maxY + pad;
+  const minZ = wall.minZ - pad;
+  const maxZ = wall.maxZ + pad;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  const axes: Array<[number, number, number, number]> = [
+    [a.x, dx, minX, maxX],
+    [a.y, dy, minY, maxY],
+    [a.z, dz, minZ, maxZ],
+  ];
+
+  for (const [origin, dir, lo, hi] of axes) {
+    if (Math.abs(dir) < 1e-8) {
+      if (origin < lo || origin > hi) return null;
+      continue;
+    }
+    const inv = 1 / dir;
+    let t1 = (lo - origin) * inv;
+    let t2 = (hi - origin) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+
+  return {
+    hit: true,
+    t: tMin,
+    point: {
+      x: a.x + dx * tMin,
+      y: a.y + dy * tMin,
+      z: a.z + dz * tMin,
+    },
+    wall,
+  };
+}
+
+export function findFirstWallHit(a: Vec3, b: Vec3, walls: CoverWall[], pad = 0): SegmentHit | null {
+  let closest: SegmentHit | null = null;
+  for (const wall of walls) {
+    const hit = segmentIntersectsWall(a, b, wall, pad);
+    if (hit && (!closest || hit.t < closest.t)) {
+      closest = hit;
+    }
+  }
+  return closest;
+}
+
+export function hasLineOfSight(a: Vec3, b: Vec3, walls: CoverWall[]): boolean {
+  return findFirstWallHit(a, b, walls, 0) === null;
+}
+
+/**
+ * Push an enemy smoothly outside every cover wall AABB + clearance radius
+ * so robots never float or clip through solid walls.
+ */
+export function resolveEnemyWallCollision(
+  pos: Vec3,
+  radius: number,
+  walls: CoverWall[]
+): Vec3 {
+  let x = pos.x;
+  let y = pos.y;
+  let z = pos.z;
+
+  for (const wall of walls) {
+    const minX = wall.minX - radius;
+    const maxX = wall.maxX + radius;
+    const minZ = wall.minZ - radius;
+    const maxZ = wall.maxZ + radius;
+    const maxY = wall.maxY + radius * 0.65;
+
+    if (y < maxY && x > minX && x < maxX && z > minZ && z < maxZ) {
+      const penLeft = x - minX;
+      const penRight = maxX - x;
+      const penFront = z - minZ;
+      const penBack = maxZ - z;
+      const minPen = Math.min(penLeft, penRight, penFront, penBack);
+      if (minPen === penLeft) x = minX;
+      else if (minPen === penRight) x = maxX;
+      else if (minPen === penFront) z = minZ;
+      else z = maxZ;
+    }
+  }
+
+  return { x, y, z };
+}
+
+/**
+ * Deterministic forward-cone spawn positions so enemies enter visibly in front
+ * of the player instead of ambushing blindly from behind or inside walls.
+ */
+export function pickForwardArcSpawn(
+  forwardYaw: number,
+  index: number,
+  total: number,
+  radius: number,
+  height: number,
+  walls: CoverWall[]
+): { pos: Vec3; angle: number } {
+  const spreadRad = Math.min(1.65, 0.72 + Math.max(0, total - 2) * 0.14);
+  const t = total <= 1 ? 0.5 : index / (total - 1);
+  const offset = (t - 0.5) * spreadRad;
+  const angle = forwardYaw + offset;
+  const raw: Vec3 = {
+    x: -Math.sin(angle) * radius,
+    y: height,
+    z: -Math.cos(angle) * radius,
+  };
+  const safe = resolveEnemyWallCollision(raw, 1.35, walls);
+  return { pos: safe, angle };
+}
+
+export function formatMatchTimer(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+/**
+ * Ultra-cheap heuristic for rear-camera close-wall obstruction cover detection.
+ * Triggers when camera is pressed close to a uniform surface (wall/door/desk/couch back).
+ */
+export function evaluateCameraFrameCover(luminanceStdDev: number, edgeDiffMean: number): boolean {
+  return luminanceStdDev < 18 && edgeDiffMean < 6.5;
+}
+

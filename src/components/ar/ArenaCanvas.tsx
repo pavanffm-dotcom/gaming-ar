@@ -8,7 +8,12 @@ import {
   type FloatingDamageEvent,
   type HudSnapshot,
 } from '@/src/lib/engine/arenaEngine';
-import { getCameraConstraints, type GameMode, type ThermalProfileId } from '@/src/lib/engine/rules';
+import {
+  evaluateCameraFrameCover,
+  getCameraConstraints,
+  type GameMode,
+  type ThermalProfileId,
+} from '@/src/lib/engine/rules';
 import {
   getOrCreatePlayerId,
   loadRoomSession,
@@ -32,12 +37,20 @@ const INITIAL_HUD: HudSnapshot = {
   enemiesLeft: 0,
   combo: 1,
   kills: 0,
+  matchTimeRemaining: 180,
   weaponId: 'rifle',
-  ammo: 36,
-  maxAmmo: 36,
+  ammo: 28,
+  maxAmmo: 28,
+  reserveMags: 3,
   reloading: false,
+  reloadProgress: 0,
   heat: 0,
   overheated: false,
+  grenades: 2,
+  maxGrenades: 3,
+  isAiming: false,
+  inCover: false,
+  coverReason: 'none',
   empCooldown: 0,
   empMaxCooldown: 8,
   lockedTargetName: null,
@@ -55,6 +68,7 @@ const INITIAL_HUD: HudSnapshot = {
   bossHpRatio: 0,
   bossWeakPoints: 0,
   enemyBars: [],
+  offscreenArrows: [],
 };
 
 export default function ArenaCanvas() {
@@ -72,6 +86,7 @@ export default function ArenaCanvas() {
   }));
   const [damageNumbers, setDamageNumbers] = useState<FloatingDamageEvent[]>([]);
   const [muted, setMuted] = useState(false);
+  const [autoWallCover, setAutoWallCover] = useState(true);
   const [peers, setPeers] = useState<PeerPlayer[]>([]);
   const [tagFeed, setTagFeed] = useState<Extract<NetMessage, { type: 'tag:event' }>[]>([]);
   const [roomCode, setRoomCode] = useState('SOLO');
@@ -193,6 +208,61 @@ export default function ArenaCanvas() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Zero-heat rear camera close-wall cover detector (tiny 16x12 sample every 400ms)
+  useEffect(() => {
+    if (!hud.cameraActive || !autoWallCover || hud.state !== 'playing') {
+      engineRef.current?.setCameraCover(false);
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 16;
+    canvas.height = 12;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2) return;
+      try {
+        ctx.drawImage(video, 0, 0, 16, 12);
+        const data = ctx.getImageData(0, 0, 16, 12).data;
+        const count = 16 * 12;
+        const lums = new Float32Array(count);
+        let sum = 0;
+        for (let i = 0; i < count; i++) {
+          const lum = data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114;
+          lums[i] = lum;
+          sum += lum;
+        }
+        const mean = sum / count;
+        let sq = 0;
+        let edgeSum = 0;
+        let edgeCount = 0;
+        for (let y = 0; y < 12; y++) {
+          for (let x = 0; x < 16; x++) {
+            const idx = y * 16 + x;
+            const d = lums[idx] - mean;
+            sq += d * d;
+            if (x < 15) {
+              edgeSum += Math.abs(lums[idx] - lums[idx + 1]);
+              edgeCount++;
+            }
+          }
+        }
+        const stdDev = Math.sqrt(sq / count);
+        const edgeMean = edgeSum / Math.max(1, edgeCount);
+        engineRef.current?.setCameraCover(evaluateCameraFrameCover(stdDev, edgeMean));
+      } catch {
+        // Ignore frame read failures
+      }
+    }, 400);
+
+    return () => {
+      window.clearInterval(timer);
+      engineRef.current?.setCameraCover(false);
+    };
+  }, [hud.cameraActive, autoWallCover, hud.state]);
+
   const handleToggleMute = useCallback(() => {
     const next = !audioEngine.isMuted();
     audioEngine.setMuted(next);
@@ -264,12 +334,17 @@ export default function ArenaCanvas() {
         tagFeed={tagFeed}
         beamColor={loadout.beamColor}
         muted={muted}
+        autoWallCover={autoWallCover}
+        onToggleAutoWallCover={() => setAutoWallCover((v) => !v)}
         onToggleMute={handleToggleMute}
         onStart={() => engineRef.current?.startGame()}
         onPauseToggle={() => engineRef.current?.togglePause()}
         onCalibrate={() => engineRef.current?.calibrateCenter()}
         onSwitchWeapon={handleSwitchWeapon}
         onReload={() => engineRef.current?.triggerReload()}
+        onGrenade={() => engineRef.current?.throwGrenade()}
+        onAimToggle={() => engineRef.current?.toggleAiming()}
+        onCoverToggle={() => engineRef.current?.toggleManualCover()}
         onEmp={() => engineRef.current?.triggerEmp()}
         onFireDown={() => engineRef.current?.setFireHeld(true)}
         onFireUp={() => engineRef.current?.setFireHeld(false)}

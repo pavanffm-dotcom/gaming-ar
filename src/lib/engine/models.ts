@@ -741,60 +741,94 @@ export function buildScoutDrone(): EnemyVisualRefs {
 
   const armorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#2c3543',
-      roughness: 0.45,
-      metalness: 0.78,
+      color: '#d4dbe4',
+      roughness: 0.36,
+      metalness: 0.55,
+    })
+  );
+  const frameMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#1b222c',
+      roughness: 0.48,
+      metalness: 0.72,
     })
   );
   const trimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#64748b',
-      roughness: 0.28,
-      metalness: 0.88,
+      color: '#475569',
+      roughness: 0.3,
+      metalness: 0.85,
     })
   );
   const eyeMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#fb7185',
+      color: '#ff3b4f',
       emissive: '#ef4444',
-      emissiveIntensity: 2.3,
-      roughness: 0.15,
+      emissiveIntensity: 2.8,
+      roughness: 0.12,
       metalness: 0.1,
     })
   );
+  const thrustMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: '#0ea5e9',
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
+    })
+  );
 
-  const hull = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.56, 1)), armorMat);
-  hull.scale.set(1.08, 0.78, 1.15);
+  // Inner dark robot chassis core
+  const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.92, 0.72, 0.82)), frameMat);
+  group.add(chassis);
+  bodyHitMeshes.push(chassis);
+
+  // Bright upper white-titanium carapace so robot pops against dark or bright rooms
+  const hull = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.62, 1)), armorMat);
+  hull.scale.set(1.12, 0.76, 1.18);
+  hull.position.set(0, 0.08, 0);
   group.add(hull);
   bodyHitMeshes.push(hull);
 
-  const crown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.46, 0.18, 6)), trimMat);
-  crown.position.set(0, 0.36, -0.04);
+  // Tactical visor brow strip
+  const visorBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.76, 0.16, 0.14)), frameMat);
+  visorBar.position.set(0, 0.08, 0.62);
+  group.add(visorBar);
+  bodyHitMeshes.push(visorBar);
+
+  const crown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.3, 0.44, 0.18, 6)), trimMat);
+  crown.position.set(0, 0.48, -0.02);
   group.add(crown);
   bodyHitMeshes.push(crown);
 
   for (const side of [-1, 1]) {
-    const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.82, 0.1, 0.4)), armorMat);
-    wing.position.set(side * 0.74, 0.04, 0.08);
-    wing.rotation.z = side * -0.18;
-    wing.rotation.y = side * -0.22;
+    const wing = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.9, 0.12, 0.44)), armorMat);
+    wing.position.set(side * 0.82, 0.04, 0.06);
+    wing.rotation.z = side * -0.16;
+    wing.rotation.y = side * -0.2;
     group.add(wing);
     bodyHitMeshes.push(wing);
 
-    const tip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, 0.46)), trimMat);
-    tip.position.set(side * 1.14, -0.03, 0.16);
+    const tip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.18, 0.52)), frameMat);
+    tip.position.set(side * 1.24, -0.04, 0.16);
     group.add(tip);
     bodyHitMeshes.push(tip);
+
+    // Glowing wingtip thruster beacon for clear tracking
+    const beacon = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.08, 0.24)), thrustMat);
+    beacon.position.set(side * 1.24, -0.04, 0.36);
+    group.add(beacon);
   }
 
+  // Bright red optical weak-point core
   const eye = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.24, 14, 12)), eyeMat);
-  eye.position.set(0, 0.02, 0.56);
+  eye.position.set(0, 0.08, 0.66);
   group.add(eye);
   weakPointMeshes.push(eye);
 
-  const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.34, 0.055, 8, 16)), trimMat);
+  const ring = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.38, 0.06, 8, 18)), thrustMat);
   ring.rotation.x = Math.PI / 2;
-  ring.position.set(0, -0.44, 0);
+  ring.position.set(0, -0.48, 0);
   group.add(ring);
 
   return {
@@ -833,23 +867,23 @@ export function buildHeavyShieldDrone(): EnemyVisualRefs {
 
   const hullMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#1e293b',
-      roughness: 0.52,
-      metalness: 0.8,
+      color: '#cbd5e1',
+      roughness: 0.42,
+      metalness: 0.58,
     })
   );
   const goldTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: '#94a3b8',
-      roughness: 0.22,
-      metalness: 0.92,
+      color: '#334155',
+      roughness: 0.28,
+      metalness: 0.85,
     })
   );
   const coreMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: '#f59e0b',
       emissive: '#f59e0b',
-      emissiveIntensity: 2.2,
+      emissiveIntensity: 2.6,
       roughness: 0.15,
       metalness: 0.1,
     })
