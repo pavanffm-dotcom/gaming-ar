@@ -1,0 +1,266 @@
+import type { ThermalProfileId } from './engine/rules';
+
+export type WeaponId = 'pistol' | 'rifle' | 'plasma';
+
+export type AttachmentId = 'overcharged_barrel' | 'cooling_vent' | 'extended_cap';
+
+export type BeamColorId = 'cyan' | 'green' | 'crimson';
+
+export interface WeaponSpec {
+  id: WeaponId;
+  name: string;
+  shortName: string;
+  role: string;
+  damage: number;
+  fireRate: number; // shots per second
+  magSize: number;
+  reloadSeconds: number;
+  heatPerShot: number;
+  coolingRate: number;
+  projectileSpeed: number;
+  spreadRad: number;
+  recoilKick: number;
+  splashRadius: number;
+  boltLength: number;
+  boltRadius: number;
+}
+
+export interface AttachmentSpec {
+  id: AttachmentId;
+  name: string;
+  summary: string;
+  damageMult: number;
+  coolingMult: number;
+  heatMult: number;
+  magMult: number;
+  recoilMult: number;
+}
+
+export interface BeamColorSpec {
+  id: BeamColorId;
+  name: string;
+  hex: string;
+  coreHex: string;
+  accentBg: string;
+}
+
+export const BEAM_COLORS: Record<BeamColorId, BeamColorSpec> = {
+  cyan: {
+    id: 'cyan',
+    name: 'Cyan',
+    hex: '#06B6D4',
+    coreHex: '#E0F2FE',
+    accentBg: 'bg-cyan-500',
+  },
+  green: {
+    id: 'green',
+    name: 'Neon Green',
+    hex: '#22C55E',
+    coreHex: '#DCFCE7',
+    accentBg: 'bg-emerald-500',
+  },
+  crimson: {
+    id: 'crimson',
+    name: 'Crimson',
+    hex: '#EF4444',
+    coreHex: '#FEE2E2',
+    accentBg: 'bg-red-500',
+  },
+};
+
+export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
+  pistol: {
+    id: 'pistol',
+    name: 'Pulse Pistol',
+    shortName: 'Pistol',
+    role: 'Precision sidearm',
+    damage: 24,
+    fireRate: 4.5,
+    magSize: 16,
+    reloadSeconds: 1.05,
+    heatPerShot: 0.085,
+    coolingRate: 0.56,
+    projectileSpeed: 68,
+    spreadRad: 0.008,
+    recoilKick: 0.032,
+    splashRadius: 0,
+    boltLength: 1.5,
+    boltRadius: 0.045,
+  },
+  rifle: {
+    id: 'rifle',
+    name: 'Rapid Rifle',
+    shortName: 'Rifle',
+    role: 'Auto sustained fire',
+    damage: 15,
+    fireRate: 9.8,
+    magSize: 36,
+    reloadSeconds: 1.45,
+    heatPerShot: 0.052,
+    coolingRate: 0.44,
+    projectileSpeed: 76,
+    spreadRad: 0.022,
+    recoilKick: 0.024,
+    splashRadius: 0,
+    boltLength: 1.85,
+    boltRadius: 0.038,
+  },
+  plasma: {
+    id: 'plasma',
+    name: 'Plasma Launcher',
+    shortName: 'Plasma',
+    role: 'Heavy splash cannon',
+    damage: 58,
+    fireRate: 1.45,
+    magSize: 6,
+    reloadSeconds: 1.85,
+    heatPerShot: 0.24,
+    coolingRate: 0.36,
+    projectileSpeed: 42,
+    spreadRad: 0.005,
+    recoilKick: 0.075,
+    splashRadius: 3.6,
+    boltLength: 0.72,
+    boltRadius: 0.16,
+  },
+};
+
+export const WEAPON_ORDER: WeaponId[] = ['pistol', 'rifle', 'plasma'];
+
+export const ATTACHMENTS: Record<AttachmentId, AttachmentSpec> = {
+  overcharged_barrel: {
+    id: 'overcharged_barrel',
+    name: 'Overcharged Barrel',
+    summary: '+24% damage, +14% heat per shot',
+    damageMult: 1.24,
+    coolingMult: 1.0,
+    heatMult: 1.14,
+    magMult: 1.0,
+    recoilMult: 1.15,
+  },
+  cooling_vent: {
+    id: 'cooling_vent',
+    name: 'Cooling Vent',
+    summary: '+42% faster cooldown, -12% recoil',
+    damageMult: 1.0,
+    coolingMult: 1.42,
+    heatMult: 0.88,
+    magMult: 1.0,
+    recoilMult: 0.88,
+  },
+  extended_cap: {
+    id: 'extended_cap',
+    name: 'Extended Capacitor',
+    summary: '+30% magazine capacity',
+    damageMult: 1.0,
+    coolingMult: 1.0,
+    heatMult: 1.0,
+    magMult: 1.3,
+    recoilMult: 1.0,
+  },
+};
+
+export const ATTACHMENT_ORDER: AttachmentId[] = [
+  'overcharged_barrel',
+  'cooling_vent',
+  'extended_cap',
+];
+
+export interface LoadoutConfig {
+  primaryWeapon: WeaponId;
+  attachments: AttachmentId[];
+  beamColor: BeamColorId;
+  thermalProfile: ThermalProfileId;
+  playerName: string;
+}
+
+export const DEFAULT_LOADOUT: LoadoutConfig = {
+  primaryWeapon: 'rifle',
+  attachments: ['cooling_vent'],
+  beamColor: 'cyan',
+  thermalProfile: 'eco',
+  playerName: 'Agent-01',
+};
+
+const STORAGE_KEY = 'pulsegrid_ar_loadout_v1';
+
+export function computeEffectiveWeapon(
+  weaponId: WeaponId,
+  attachments: AttachmentId[]
+): WeaponSpec {
+  const base = WEAPON_CATALOG[weaponId];
+  let damageMult = 1;
+  let coolingMult = 1;
+  let heatMult = 1;
+  let magMult = 1;
+  let recoilMult = 1;
+
+  for (const id of attachments) {
+    const mod = ATTACHMENTS[id];
+    if (!mod) continue;
+    damageMult *= mod.damageMult;
+    coolingMult *= mod.coolingMult;
+    heatMult *= mod.heatMult;
+    magMult *= mod.magMult;
+    recoilMult *= mod.recoilMult;
+  }
+
+  return {
+    ...base,
+    damage: Math.round(base.damage * damageMult),
+    coolingRate: Number((base.coolingRate * coolingMult).toFixed(3)),
+    heatPerShot: Number((base.heatPerShot * heatMult).toFixed(3)),
+    magSize: Math.max(4, Math.round(base.magSize * magMult)),
+    recoilKick: Number((base.recoilKick * recoilMult).toFixed(3)),
+  };
+}
+
+export function loadLoadout(): LoadoutConfig {
+  if (typeof window === 'undefined') return DEFAULT_LOADOUT;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_LOADOUT;
+    const parsed = JSON.parse(raw) as Partial<LoadoutConfig>;
+    const primaryWeapon: WeaponId =
+      parsed.primaryWeapon && parsed.primaryWeapon in WEAPON_CATALOG
+        ? parsed.primaryWeapon
+        : DEFAULT_LOADOUT.primaryWeapon;
+    const beamColor: BeamColorId =
+      parsed.beamColor && parsed.beamColor in BEAM_COLORS
+        ? parsed.beamColor
+        : DEFAULT_LOADOUT.beamColor;
+    const attachments: AttachmentId[] = Array.isArray(parsed.attachments)
+      ? parsed.attachments.filter((a): a is AttachmentId => a in ATTACHMENTS).slice(0, 2)
+      : DEFAULT_LOADOUT.attachments;
+    const thermalProfile: ThermalProfileId =
+      parsed.thermalProfile === 'eco' ||
+      parsed.thermalProfile === 'balanced' ||
+      parsed.thermalProfile === 'hd' ||
+      parsed.thermalProfile === 'sim'
+        ? parsed.thermalProfile
+        : DEFAULT_LOADOUT.thermalProfile;
+    const playerName =
+      typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0
+        ? parsed.playerName.trim().slice(0, 16)
+        : DEFAULT_LOADOUT.playerName;
+
+    return {
+      primaryWeapon,
+      attachments,
+      beamColor,
+      thermalProfile,
+      playerName,
+    };
+  } catch {
+    return DEFAULT_LOADOUT;
+  }
+}
+
+export function saveLoadout(config: LoadoutConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore storage quota errors
+  }
+}

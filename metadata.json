@@ -1,0 +1,6 @@
+{
+  "name": "PulseGrid AR",
+  "description": "Mobile-first Web AR laser tag and drone shooter with squad room pairing, custom gunsmith loadouts, floating combat damage, and battery-saving thermal camera modes.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
