@@ -39,8 +39,15 @@ export default function GunPreviewCanvas({
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 20);
-    camera.position.set(0, 0.18, 2.05);
-    camera.lookAt(0, 0, 0);
+    const updateCameraFit = (w: number, h: number) => {
+      const aspect = w / Math.max(1, h);
+      camera.aspect = aspect;
+      const dist = aspect < 1.1 ? Math.min(5.2, 2.75 / Math.max(0.55, aspect)) : 2.15;
+      camera.position.set(0, 0.18, dist);
+      camera.lookAt(0, 0, 0);
+      camera.updateProjectionMatrix();
+    };
+    updateCameraFit(width, height);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSw,
@@ -194,8 +201,7 @@ export default function GunPreviewCanvas({
       if (disposed) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      updateCameraFit(w, h);
       renderer.setSize(w, h);
       requestRender();
     });
@@ -279,7 +285,7 @@ export default function GunPreviewCanvas({
     <div
       ref={mountRef}
       data-testid="gunsmith-preview-canvas"
-      className={`w-full h-full ${compact ? 'min-h-[210px] sm:min-h-[250px]' : 'min-h-[260px] sm:min-h-[340px]'}`}
+      className={`w-full h-full ${compact ? 'min-h-[130px] sm:min-h-[160px]' : 'min-h-[220px] sm:min-h-[300px]'}`}
     />
   );
 }

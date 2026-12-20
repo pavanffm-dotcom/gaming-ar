@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Check, Play, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Check, Crosshair, Palette, Play, RotateCcw, Wrench } from 'lucide-react';
 import FullscreenButton from '@/src/components/ui/FullscreenButton';
+import { useFirebaseAuth } from '@/src/components/providers/FirebaseProvider';
 import {
   ATTACHMENT_ORDER,
   ATTACHMENTS,
@@ -24,17 +25,26 @@ import {
 const GunPreviewCanvas = dynamic(() => import('@/src/components/ar/GunPreviewCanvas'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-full min-h-[260px] flex items-center justify-center text-xs font-mono text-slate-400">
-      Loading 3D Blaster...
+    <div className="w-full h-full flex items-center justify-center text-xs font-mono text-slate-400">
+      Loading 3D...
     </div>
   ),
 });
 
 const COLOR_ORDER: BeamColorId[] = ['cyan', 'green', 'crimson'];
 
+type ArmoryTab = 'guns' | 'mods' | 'beam';
+
+const MOD_SHORT: Record<AttachmentId, { title: string; stat: string }> = {
+  overcharged_barrel: { title: 'Barrel', stat: '+25% DMG' },
+  cooling_vent: { title: 'Vent', stat: '+45% COOL' },
+  extended_cap: { title: 'Ext Mag', stat: '+50% MAG' },
+};
+
 export default function GunsmithPage() {
+  const { updateCloudProfile } = useFirebaseAuth();
   const [loadout, setLoadout] = useState<LoadoutConfig>(DEFAULT_LOADOUT);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [tab, setTab] = useState<ArmoryTab>('guns');
 
   useEffect(() => {
     let active = true;
@@ -49,12 +59,11 @@ export default function GunsmithPage() {
   const persist = (next: LoadoutConfig) => {
     setLoadout(next);
     saveLoadout(next);
-    setSavedNotice(true);
-    window.setTimeout(() => setSavedNotice(false), 1200);
   };
 
   const selectWeapon = (id: WeaponId) => {
     persist({ ...loadout, primaryWeapon: id });
+    void updateCloudProfile({ primaryWeapon: id });
   };
 
   const toggleAttachment = (id: AttachmentId) => {
@@ -72,107 +81,144 @@ export default function GunsmithPage() {
 
   const selectColor = (id: BeamColorId) => {
     persist({ ...loadout, beamColor: id });
+    void updateCloudProfile({ beamColor: id });
   };
 
   const effective = computeEffectiveWeapon(loadout.primaryWeapon, loadout.attachments);
 
   return (
-    <div className="min-h-[100dvh] bg-[#090d12] text-slate-100 flex flex-col">
-      {/* Top Bar Contract */}
-      <header className="flex items-center justify-between gap-6 px-5 sm:px-8 h-16 border-b border-white/10">
-        <Link
-          href="/"
-          className="font-display text-lg font-bold tracking-wide text-white whitespace-nowrap shrink-0"
-        >
-          PulseGrid AR
-        </Link>
-
-        <nav className="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-300">
-          <Link href="/" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+    <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-[#0a0f16] text-white flex flex-col select-none">
+      {/* Slim Game Top Bar */}
+      <header
+        className="h-11 sm:h-12 px-2.5 sm:px-4 bg-[#111824] border-b border-white/12 flex items-center justify-between gap-2 shrink-0"
+        style={{
+          paddingLeft: 'max(0.625rem, env(safe-area-inset-left))',
+          paddingRight: 'max(0.625rem, env(safe-area-inset-right))',
+        }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Link
+            href="/"
+            className="h-8 px-2.5 rounded-sm bg-white/10 hover:bg-white/18 text-xs font-display font-bold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
             Lobby
           </Link>
-          <span className="text-cyan-300 whitespace-nowrap shrink-0">Gunsmith</span>
-        </nav>
+          <span className="font-display text-sm sm:text-base font-extrabold uppercase tracking-wide truncate">
+            {effective.name}
+          </span>
+        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <FullscreenButton />
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => persist(DEFAULT_LOADOUT)}
+            aria-label="Reset loadout"
+            className="h-8 w-8 rounded-sm bg-white/8 hover:bg-white/15 border border-white/15 flex items-center justify-center text-slate-300 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+          <FullscreenButton
+            compact
+            className="!rounded-sm !min-h-[32px] !min-w-[32px] !bg-white/8 hover:!bg-white/15 !border-white/15 !text-white"
+          />
           <Link
             href={`/play?thermal=${loadout.thermalProfile}`}
-            className="min-h-[40px] px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            className="h-8 px-3.5 rounded-sm bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap shrink-0"
           >
-            <Play className="w-3.5 h-3.5 fill-current" />
+            <Play className="w-3 h-3 fill-current" />
             Deploy
           </Link>
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Live 3D Blaster Preview + Stats */}
-        <section className="lg:col-span-7 rounded-2xl bg-[#0e1520] border border-white/10 overflow-hidden">
-          <div className="px-5 pt-5 flex items-start justify-between gap-4">
-            <div>
-              <p className="font-mono text-xs text-cyan-300">Primary Loadout</p>
-              <h1 className="font-display text-3xl font-bold text-white mt-0.5">
-                {effective.name}
-              </h1>
-              <p className="text-xs text-slate-400 mt-1">
-                {effective.role} · Drag preview to inspect 360°
-              </p>
-            </div>
-            <div className="text-xs font-mono text-emerald-400 min-h-[20px]">
-              {savedNotice ? 'Saved locally' : ''}
-            </div>
-          </div>
-
-          <div className="h-[280px] sm:h-[340px] relative">
+      {/* Zero-Scroll Fullscreen Armory Body: Side-by-Side on Landscape/Desktop, Tight Stack on Portrait */}
+      <main
+        className="flex-1 min-h-0 w-full flex flex-col sm:flex-row overflow-hidden"
+        style={{
+          paddingLeft: 'env(safe-area-inset-left)',
+          paddingRight: 'env(safe-area-inset-right)',
+          paddingBottom: 'env(safe-area-inset-bottom)',
+        }}
+      >
+        {/* 3D Blaster Turntable Stage */}
+        <section className="relative flex-1 min-h-0 bg-[radial-gradient(circle_at_center,#172436_0%,#090e15_75%)] flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 relative">
             <GunPreviewCanvas
               weaponId={loadout.primaryWeapon}
               beamColor={loadout.beamColor}
               attachments={loadout.attachments}
+              compact
             />
           </div>
 
-          {/* Numeric Spec Readouts */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 border-t border-white/10 divide-y sm:divide-y-0 sm:divide-x divide-white/10">
-            <div className="p-4">
-              <div className="text-[11px] font-mono text-slate-400">Damage</div>
+          {/* Crisp Numeric Spec Strip pinned to bottom of stage */}
+          <div className="grid grid-cols-4 border-t border-white/10 bg-[#0d141f]/90 divide-x divide-white/10 shrink-0">
+            <div className="py-1.5 sm:py-2 px-2 text-center">
+              <div className="font-mono text-[9px] uppercase text-slate-400">DMG</div>
               <div
                 data-testid="stat-damage"
-                className="font-display text-2xl font-bold tabular-nums text-white mt-0.5"
+                className="font-display text-base sm:text-lg font-extrabold tabular-nums text-[#F2B705] leading-tight"
               >
                 {effective.damage}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] font-mono text-slate-400">Fire Rate</div>
-              <div className="font-display text-2xl font-bold tabular-nums text-white mt-0.5">
-                {effective.fireRate.toFixed(1)}/s
+            <div className="py-1.5 sm:py-2 px-2 text-center">
+              <div className="font-mono text-[9px] uppercase text-slate-400">RATE</div>
+              <div className="font-display text-base sm:text-lg font-extrabold tabular-nums text-white leading-tight">
+                {effective.fireRate.toFixed(1)}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] font-mono text-slate-400">Magazine</div>
+            <div className="py-1.5 sm:py-2 px-2 text-center">
+              <div className="font-mono text-[9px] uppercase text-slate-400">MAG</div>
               <div
                 data-testid="stat-mag"
-                className="font-display text-2xl font-bold tabular-nums text-white mt-0.5"
+                className="font-display text-base sm:text-lg font-extrabold tabular-nums text-white leading-tight"
               >
                 {effective.magSize}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] font-mono text-slate-400">Cooling</div>
-              <div className="font-display text-2xl font-bold tabular-nums text-cyan-300 mt-0.5">
+            <div className="py-1.5 sm:py-2 px-2 text-center">
+              <div className="font-mono text-[9px] uppercase text-slate-400">COOL</div>
+              <div className="font-display text-base sm:text-lg font-extrabold tabular-nums text-cyan-300 leading-tight">
                 {Math.round(effective.coolingRate * 100)}%
               </div>
             </div>
           </div>
         </section>
 
-        {/* Right: Selector Controls */}
-        <section className="lg:col-span-5 space-y-6">
-          {/* Weapon Chassis */}
-          <div>
-            <h2 className="text-xs font-medium text-slate-400 mb-2.5">Weapon Chassis</h2>
-            <div className="space-y-2">
+        {/* Compact Right/Bottom Game Control Panel (3 Tabs — ZERO Scroll) */}
+        <aside className="sm:w-[270px] lg:w-[320px] shrink-0 bg-[#101722] border-t sm:border-t-0 sm:border-l border-white/12 flex flex-col p-2.5 sm:p-3 gap-2.5">
+          {/* 3-Tab Segmented Switch */}
+          <div className="grid grid-cols-3 gap-1 bg-[#080d14] p-1 rounded-md shrink-0">
+            {(
+              [
+                { id: 'guns', label: 'Guns', Icon: Crosshair },
+                { id: 'mods', label: `Mods ${loadout.attachments.length}/2`, Icon: Wrench },
+                { id: 'beam', label: 'Beam', Icon: Palette },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`armory-tab-${id}`}
+                  onClick={() => setTab(id)}
+                  className={`h-8 rounded-sm font-display text-[11px] font-bold uppercase tracking-wide flex items-center justify-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                    active ? 'bg-[#F2B705] text-slate-950' : 'text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tab Panel Content */}
+          {tab === 'guns' && (
+            <div className="grid grid-cols-5 sm:grid-cols-2 gap-1.5 flex-1 content-start">
               {WEAPON_ORDER.map((id) => {
                 const w = WEAPON_CATALOG[id];
                 const active = loadout.primaryWeapon === id;
@@ -181,63 +227,60 @@ export default function GunsmithPage() {
                     key={id}
                     type="button"
                     onClick={() => selectWeapon(id)}
-                    className={`w-full text-left rounded-xl p-3.5 border flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                    className={`rounded-md py-2 px-1.5 sm:px-3 border text-center sm:text-left sm:flex sm:items-center sm:justify-between cursor-pointer transition-colors ${
                       active
-                        ? 'bg-cyan-500/14 border-cyan-400 text-white'
-                        : 'bg-[#0e1520] border-white/10 text-slate-300 hover:border-white/25'
+                        ? 'bg-[#F2B705]/20 border-[#F2B705] text-white'
+                        : 'bg-white/[0.04] border-white/12 text-slate-300 hover:border-white/30'
                     }`}
                   >
-                    <div>
-                      <div className="font-display text-base font-semibold">{w.name}</div>
-                      <div className="text-xs text-slate-400">{w.role}</div>
-                    </div>
-                    <div className="font-mono text-xs tabular-nums text-cyan-300">
-                      {w.damage} DMG
-                    </div>
+                    <span className="block font-display text-[11px] sm:text-sm font-bold truncate">
+                      {w.shortName}
+                    </span>
+                    <span className="block font-mono text-[10px] sm:text-xs font-bold text-[#F2B705] tabular-nums">
+                      {w.damage}
+                    </span>
                   </button>
                 );
               })}
             </div>
-          </div>
+          )}
 
-          {/* Attachments (Max 2) */}
-          <div>
-            <div className="flex items-center justify-between mb-2.5">
-              <h2 className="text-xs font-medium text-slate-400">Attachments (pick up to 2)</h2>
-              <span className="font-mono text-xs text-slate-500">
-                {loadout.attachments.length}/2 equipped
-              </span>
-            </div>
-            <div className="space-y-2">
+          {tab === 'mods' && (
+            <div className="grid grid-cols-3 sm:grid-cols-1 gap-1.5 flex-1 content-start">
               {ATTACHMENT_ORDER.map((id) => {
                 const mod = ATTACHMENTS[id];
+                const short = MOD_SHORT[id];
                 const equipped = loadout.attachments.includes(id);
                 return (
                   <button
                     key={id}
                     type="button"
+                    data-testid={`mod-btn-${id}`}
+                    aria-label={mod.name}
                     onClick={() => toggleAttachment(id)}
-                    className={`w-full text-left rounded-xl p-3.5 border flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                    className={`rounded-md py-2.5 px-2.5 border text-left flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 cursor-pointer transition-colors ${
                       equipped
-                        ? 'bg-emerald-500/12 border-emerald-400/70 text-white'
-                        : 'bg-[#0e1520] border-white/10 text-slate-300 hover:border-white/25'
+                        ? 'bg-emerald-500/18 border-emerald-400 text-white'
+                        : 'bg-white/[0.04] border-white/12 text-slate-300 hover:border-white/30'
                     }`}
                   >
-                    <div>
-                      <div className="text-sm font-semibold">{mod.name}</div>
-                      <div className="text-xs text-slate-400 mt-0.5">{mod.summary}</div>
+                    <div className="min-w-0">
+                      <div className="font-display text-xs sm:text-sm font-bold uppercase truncate">
+                        {short.title}
+                      </div>
+                      <div className="font-mono text-[10px] text-cyan-300 tabular-nums">
+                        {short.stat}
+                      </div>
                     </div>
-                    {equipped ? <Check className="w-4 h-4 text-emerald-400 shrink-0" /> : null}
+                    {equipped && <Check className="w-4 h-4 text-emerald-400 shrink-0 hidden sm:block" />}
                   </button>
                 );
               })}
             </div>
-          </div>
+          )}
 
-          {/* Beam Color */}
-          <div>
-            <h2 className="text-xs font-medium text-slate-400 mb-2.5">Laser Beam Color</h2>
-            <div className="grid grid-cols-3 gap-2">
+          {tab === 'beam' && (
+            <div className="grid grid-cols-3 sm:grid-cols-1 gap-1.5 flex-1 content-start">
               {COLOR_ORDER.map((id) => {
                 const c = BEAM_COLORS[id];
                 const active = loadout.beamColor === id;
@@ -246,41 +289,40 @@ export default function GunsmithPage() {
                     key={id}
                     type="button"
                     onClick={() => selectColor(id)}
-                    className={`min-h-[46px] rounded-xl border px-2 flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`h-12 sm:h-11 rounded-md border px-3 flex items-center justify-center sm:justify-start gap-2.5 text-xs sm:text-sm font-display font-bold uppercase tracking-wide cursor-pointer transition-colors ${
                       active
-                        ? 'bg-white/10 border-white/60 text-white'
-                        : 'bg-[#0e1520] border-white/10 text-slate-400 hover:text-white'
+                        ? 'bg-white/12 border-[#F2B705] text-white'
+                        : 'bg-white/[0.04] border-white/12 text-slate-300 hover:border-white/30'
                     }`}
                   >
                     <span
-                      className="w-3 h-3 rounded-full shrink-0"
+                      className="w-4 h-4 rounded-full shrink-0 border border-white/30"
                       style={{ backgroundColor: c.hex }}
                     />
-                    <span className="truncate">{c.name}</span>
+                    <span className="truncate">{id.toUpperCase()}</span>
                   </button>
                 );
               })}
             </div>
-          </div>
+          )}
 
-          <div className="flex items-center gap-3 pt-2">
+          {/* Bottom Equip / Back CTA inside dock */}
+          <div className="grid grid-cols-2 gap-1.5 shrink-0 pt-1">
+            <Link
+              href="/"
+              className="h-9 rounded-md bg-white/10 hover:bg-white/18 border border-white/20 font-display text-xs font-bold uppercase tracking-wider flex items-center justify-center"
+            >
+              Equip &amp; Back
+            </Link>
             <Link
               href={`/play?thermal=${loadout.thermalProfile}`}
-              className="flex-1 min-h-[48px] rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors"
+              className="h-9 rounded-md bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-1"
             >
-              <Play className="w-4 h-4 fill-current" />
-              Enter Arena With Loadout
+              <Play className="w-3 h-3 fill-current" />
+              Play Now
             </Link>
-            <button
-              type="button"
-              onClick={() => persist(DEFAULT_LOADOUT)}
-              aria-label="Reset loadout to default"
-              className="min-h-[48px] min-w-[48px] rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 flex items-center justify-center text-slate-300 cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
           </div>
-        </section>
+        </aside>
       </main>
     </div>
   );

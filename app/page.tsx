@@ -378,9 +378,10 @@ export default function LobbyPage() {
     setModalError(null);
     setBusyAction(true);
     try {
-      if (user) {
+      const activeUser = user || auth.currentUser;
+      if (activeUser) {
         const joined = await joinCloudRoom({
-          user,
+          user: activeUser,
           rawCode: code,
           name: loadout.playerName,
           avatarId: loadout.avatarId,
@@ -932,80 +933,103 @@ export default function LobbyPage() {
         </div>
       )}
 
-      {/* INTERACTIVE 5-GUN 3D PICKER MODAL (zero idle GPU heat when closed) */}
+      {/* INTERACTIVE 5-GUN 3D PICKER MODAL (compact horizontal Android-game layout, zero scroll) */}
       {activeModal === 'guns' && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/78"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/78"
         >
-          <div className="relative w-full max-w-lg rounded-xl bg-[#0e151f] border border-white/20 p-5 space-y-4 shadow-2xl">
+          <div className="relative w-full max-w-[680px] max-h-[calc(100dvh-20px)] rounded-lg bg-[#0e151f] border border-white/20 p-3 sm:p-4 shadow-2xl overflow-hidden flex flex-col sm:flex-row gap-3">
             <button
               type="button"
               onClick={() => setActiveModal('none')}
               aria-label="Close gun picker"
-              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer z-10"
+              className="absolute top-2.5 right-2.5 w-7 h-7 rounded-sm bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer z-10"
             >
               <X className="w-4 h-4" />
             </button>
-            <div>
-              <div className="font-mono text-[10px] uppercase tracking-wider text-cyan-300">
-                5 Distinct 3D Blasters · Drag to Rotate
-              </div>
-              <h2 className="font-display text-2xl font-bold text-white flex items-baseline gap-2">
-                <span>{effective.name}</span>
-                <span className="font-mono text-sm text-[#F2B705]">{effective.damage} DMG</span>
-              </h2>
-            </div>
 
-            <div className="h-[190px] sm:h-[220px] rounded-lg bg-[#080c12] border border-white/10 overflow-hidden">
+            {/* Left / Top: Compact Live 3D Blaster Stage */}
+            <div className="relative sm:flex-1 h-[150px] sm:h-[225px] rounded-md bg-[radial-gradient(circle_at_center,#172436_0%,#080c12_80%)] border border-white/10 overflow-hidden shrink-0">
               <GunPreviewCanvas
                 weaponId={loadout.primaryWeapon}
                 beamColor={loadout.beamColor}
                 attachments={loadout.attachments}
                 compact
               />
+              <div className="absolute top-2 left-2.5 pointer-events-none">
+                <h2 className="font-display text-lg sm:text-xl font-extrabold uppercase text-white leading-none">
+                  {effective.name}
+                </h2>
+              </div>
             </div>
 
-            <div className="grid grid-cols-5 gap-1.5">
-              {WEAPON_ORDER.map((id) => {
-                const w = WEAPON_CATALOG[id];
-                const active = loadout.primaryWeapon === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => handleSelectWeapon(id)}
-                    className={`rounded-lg py-2 px-1 border text-center cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#F2B705]/20 border-[#F2B705] text-white'
-                        : 'bg-white/[0.04] border-white/12 text-slate-300 hover:border-white/30'
-                    }`}
-                  >
-                    <div className="font-display text-[11px] font-bold truncate">{w.shortName}</div>
-                    <div className="font-mono text-[10px] font-bold text-[#F2B705] tabular-nums">
-                      {w.damage}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            {/* Right / Bottom: Compact Stats + 5-Gun Grid + Equip/Mods */}
+            <div className="sm:w-[252px] flex flex-col justify-between gap-2.5 shrink-0">
+              <div className="grid grid-cols-3 gap-1.5 sm:pr-7">
+                <div className="rounded-sm bg-white/[0.05] border border-white/10 py-1.5 px-2 text-center">
+                  <div className="font-mono text-[9px] text-slate-400">DMG</div>
+                  <div className="font-display text-sm font-extrabold text-[#F2B705] tabular-nums">
+                    {effective.damage}
+                  </div>
+                </div>
+                <div className="rounded-sm bg-white/[0.05] border border-white/10 py-1.5 px-2 text-center">
+                  <div className="font-mono text-[9px] text-slate-400">RATE</div>
+                  <div className="font-display text-sm font-extrabold text-white tabular-nums">
+                    {effective.fireRate.toFixed(1)}
+                  </div>
+                </div>
+                <div className="rounded-sm bg-white/[0.05] border border-white/10 py-1.5 px-2 text-center">
+                  <div className="font-mono text-[9px] text-slate-400">MAG</div>
+                  <div className="font-display text-sm font-extrabold text-white tabular-nums">
+                    {effective.magSize}
+                  </div>
+                </div>
+              </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveModal('none')}
-                className="flex-1 min-h-[42px] rounded-lg bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display font-bold uppercase tracking-wider text-sm cursor-pointer"
-              >
-                Equip {effective.shortName}
-              </button>
-              <Link
-                href="/gunsmith"
-                className="min-h-[42px] px-4 rounded-lg bg-white/10 hover:bg-white/18 border border-white/20 text-xs font-semibold text-white flex items-center gap-1.5"
-              >
-                <Wrench className="w-3.5 h-3.5" />
-                Gunsmith
-              </Link>
+              <div className="grid grid-cols-5 sm:grid-cols-2 gap-1.5">
+                {WEAPON_ORDER.map((id) => {
+                  const w = WEAPON_CATALOG[id];
+                  const active = loadout.primaryWeapon === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleSelectWeapon(id)}
+                      className={`rounded-sm py-1.5 px-1 sm:px-2.5 border text-center sm:flex sm:items-center sm:justify-between cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#F2B705]/20 border-[#F2B705] text-white'
+                          : 'bg-white/[0.04] border-white/12 text-slate-300 hover:border-white/30'
+                      }`}
+                    >
+                      <span className="block font-display text-[10px] sm:text-xs font-bold truncate">
+                        {w.shortName}
+                      </span>
+                      <span className="block font-mono text-[9px] sm:text-[10px] font-bold text-[#F2B705] tabular-nums">
+                        {w.damage}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal('none')}
+                  className="h-9 rounded-sm bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display font-extrabold uppercase tracking-wider text-xs cursor-pointer"
+                >
+                  Equip
+                </button>
+                <Link
+                  href="/gunsmith"
+                  className="h-9 rounded-sm bg-white/10 hover:bg-white/18 border border-white/20 text-xs font-display font-bold uppercase tracking-wider text-white flex items-center justify-center gap-1"
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  Mods
+                </Link>
+              </div>
             </div>
           </div>
         </div>
@@ -1082,149 +1106,145 @@ export default function LobbyPage() {
         </div>
       )}
 
-      {/* + SLOT CREATE / JOIN MATCH MODAL */}
+      {/* + SLOT CREATE / JOIN MATCH MODAL (compact game dialog, hides Google login once signed in) */}
       {activeModal === 'slot' && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/78"
+          className="fixed inset-0 z-50 flex items-center justify-center p-2.5 bg-black/78"
         >
-          <div className="relative w-full max-w-md rounded-xl bg-[#0e1520] border border-white/20 p-5 space-y-4 shadow-2xl">
-            <button
-              type="button"
-              onClick={() => setActiveModal('none')}
-              aria-label="Close squad modal"
-              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-            <div>
-              <div className="font-mono text-[10px] uppercase tracking-wider text-[#F2B705]">
-                Multiplayer Room
-              </div>
-              <h2 className="font-display text-2xl font-bold text-white">
-                {slotStep === 'choose' ? 'Create or Join Match' : 'Enter Room Code'}
+          <div className="relative w-full max-w-[360px] rounded-lg bg-[#0e1520] border border-white/20 p-3.5 space-y-2.5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-white/12">
+              <h2 className="font-display text-lg font-extrabold uppercase tracking-wider text-white">
+                {slotStep === 'choose' ? 'Room' : 'Join Code'}
               </h2>
+              <button
+                type="button"
+                onClick={() => setActiveModal('none')}
+                aria-label="Close squad modal"
+                className="w-7 h-7 rounded-sm bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             {slotStep === 'choose' ? (
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {user ? (
-                  <div className="rounded-lg bg-emerald-500/12 border border-emerald-400/35 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between gap-2">
-                    <span className="truncate">
-                      Signed in: <strong>{profile?.displayName || user.displayName || user.email}</strong>
+                  <div className="rounded-sm bg-emerald-500/12 border border-emerald-400/35 px-2.5 py-1.5 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+                    <span className="truncate font-medium">
+                      {profile?.displayName || user.displayName || user.email}
                     </span>
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   </div>
                 ) : (
                   <div
                     data-testid="slot-modal-google-box"
-                    className="rounded-xl bg-[#080c12] border border-white/15 p-3 space-y-2"
+                    className="rounded-md bg-[#080c12] border border-white/15 p-2 space-y-1.5"
                   >
-                    <p className="text-[11px] text-slate-300 leading-snug">
-                      Sign in with Google first to create or join a 2-phone online match:
-                    </p>
                     <button
                       type="button"
                       data-testid="lobby-modal-google-signin"
                       disabled={authBusy}
                       onClick={() => void signInWithGoogle()}
-                      className="w-full min-h-[44px] rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-950 font-display text-sm font-bold uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
+                      className="w-full h-10 rounded-sm bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-950 font-display text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <LogIn className="w-4 h-4" />
-                      {authBusy ? 'Opening Google...' : 'Sign in with Google'}
+                      <LogIn className="w-3.5 h-3.5" />
+                      {authBusy ? 'Opening...' : 'Sign in with Google'}
                     </button>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         disabled={authBusy}
                         onClick={() => void signInWithGoogleRedirect()}
-                        className="flex-1 min-h-[34px] rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[11px] font-medium text-cyan-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                        className="flex-1 h-7 rounded-sm bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[10px] font-medium text-cyan-100 inline-flex items-center justify-center gap-1 cursor-pointer"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        Full-Page Sign-In
+                        Full-Page Login
                       </button>
                       {authBusy && (
                         <button
                           type="button"
                           onClick={resetAuthBusy}
-                          className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] text-slate-200 cursor-pointer"
+                          className="h-7 px-2.5 rounded-sm bg-white/10 hover:bg-white/18 text-[10px] text-slate-200 cursor-pointer"
                         >
                           Cancel
                         </button>
                       )}
                     </div>
                     {isEmbeddedPreview && (
-                      <p className="text-[10px] text-amber-200 leading-snug">
-                        Tip: In-app previews can block popups. Use Full-Page Sign-In or open this link in Chrome/Safari.
+                      <p className="text-[10px] text-amber-200 leading-tight text-center">
+                        In-app preview blocks popups — use Full-Page Login.
                       </p>
                     )}
                   </div>
                 )}
+
                 {roomPasscode && roomCode && (
-                  <div className="rounded-lg bg-amber-500/15 border border-amber-400/35 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    Active Room {roomCode} PIN: <strong className="font-mono">{roomPasscode}</strong>
+                  <div className="rounded-sm bg-amber-500/15 border border-amber-400/35 px-2.5 py-1 text-[11px] text-amber-200 flex items-center gap-1.5">
+                    <Lock className="w-3 h-3 shrink-0" />
+                    <span>
+                      {roomCode} PIN: <strong className="font-mono">{roomPasscode}</strong>
+                    </span>
                   </div>
                 )}
-                <div>
-                  <label
-                    htmlFor="lobby-create-pin-input"
-                    className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-slate-400 mb-1"
-                  >
-                    <Lock className="w-3 h-3 text-amber-300" />
-                    Optional 4-Digit Room PIN
-                  </label>
-                  <input
-                    id="lobby-create-pin-input"
-                    type="text"
-                    inputMode="numeric"
-                    value={createPassInput}
-                    onChange={(e) => setCreatePassInput(sanitizePasscode(e.target.value))}
-                    maxLength={4}
-                    placeholder="Blank = Open public room"
-                    className="w-full min-h-[42px] rounded-lg bg-[#080c12] border border-white/18 px-3 text-center font-mono text-base font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-xs focus:outline-none focus:border-[#F2B705]"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={busyAction || authBusy}
-                  onClick={handleCreateCloudMatch}
-                  className="w-full min-h-[48px] rounded-lg bg-[#F2B705] hover:bg-[#FFC928] disabled:opacity-60 text-slate-950 font-display font-bold text-base uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Cloud className="w-4 h-4" />
-                  {user ? 'Create Match (2 Phones)' : 'Sign In & Create Match'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalError(null);
-                    setSlotStep('join');
-                  }}
-                  className="w-full min-h-[48px] rounded-lg bg-white/10 hover:bg-white/18 border border-white/25 text-white font-display font-bold text-base uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <UserPlus className="w-4 h-4 text-cyan-300" />
-                  Join Match
-                </button>
-                <Link
-                  href="/squad?mode=ffa"
-                  className="w-full min-h-[40px] rounded-lg bg-white/5 hover:bg-white/10 border border-white/12 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5"
-                >
-                  <Users className="w-3.5 h-3.5 text-cyan-300" />
-                  Open Full 4-Slot Squad Screen
-                </Link>
-                {!user && (
+
+                <input
+                  id="lobby-create-pin-input"
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="Optional 4-digit room PIN"
+                  value={createPassInput}
+                  onChange={(e) => setCreatePassInput(sanitizePasscode(e.target.value))}
+                  maxLength={4}
+                  placeholder="PIN (Optional)"
+                  className="w-full h-9 rounded-sm bg-[#080c12] border border-white/18 px-3 text-center font-mono text-sm font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-[11px] focus:outline-none focus:border-[#F2B705]"
+                />
+
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
-                    onClick={handleCreateLocalMatch}
-                    className="w-full text-[11px] font-mono text-slate-400 hover:text-cyan-300 cursor-pointer pt-1"
+                    disabled={busyAction || authBusy}
+                    onClick={handleCreateCloudMatch}
+                    className="h-10 rounded-sm bg-[#F2B705] hover:bg-[#FFC928] disabled:opacity-60 text-slate-950 font-display font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer"
                   >
-                    Or create local same-browser test room
+                    <Cloud className="w-3.5 h-3.5" />
+                    {user ? 'Create' : 'Sign In & Create'}
                   </button>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalError(null);
+                      setSlotStep('join');
+                    }}
+                    className="h-10 rounded-sm bg-white/10 hover:bg-white/18 border border-white/25 text-white font-display font-extrabold text-xs uppercase tracking-wider flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5 text-cyan-300" />
+                    Join
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Link
+                    href="/squad?mode=ffa"
+                    className="flex-1 h-8 rounded-sm bg-white/5 hover:bg-white/10 border border-white/12 text-[11px] font-display font-bold uppercase tracking-wide text-slate-200 flex items-center justify-center gap-1"
+                  >
+                    <Users className="w-3 h-3 text-cyan-300" />
+                    Squad
+                  </Link>
+                  {!user && (
+                    <button
+                      type="button"
+                      onClick={handleCreateLocalMatch}
+                      className="flex-1 h-8 rounded-sm bg-white/5 hover:bg-white/10 border border-white/12 text-[10px] font-mono text-slate-300 cursor-pointer"
+                    >
+                      Local Test
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <form onSubmit={handleJoinSubmit} className="space-y-3">
+              <form onSubmit={handleJoinSubmit} className="space-y-2">
                 <input
                   type="text"
                   autoFocus
@@ -1232,7 +1252,7 @@ export default function LobbyPage() {
                   onChange={(e) => setJoinInput(normalizeRoomCode(e.target.value))}
                   maxLength={4}
                   placeholder="KTQ8"
-                  className="w-full min-h-[52px] rounded-lg bg-[#080c12] border border-[#F2B705]/60 px-4 text-center font-mono text-3xl font-bold tracking-[0.35em] uppercase text-white focus:outline-none focus:border-[#F2B705]"
+                  className="w-full h-11 rounded-sm bg-[#080c12] border border-[#F2B705]/60 px-3 text-center font-mono text-2xl font-bold tracking-[0.35em] uppercase text-white focus:outline-none focus:border-[#F2B705]"
                 />
                 <input
                   type="text"
@@ -1240,28 +1260,30 @@ export default function LobbyPage() {
                   value={joinPassInput}
                   onChange={(e) => setJoinPassInput(sanitizePasscode(e.target.value))}
                   maxLength={4}
-                  placeholder="4-digit PIN (if required)"
-                  className="w-full min-h-[42px] rounded-lg bg-[#080c12] border border-white/18 px-3 text-center font-mono text-base font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-xs focus:outline-none focus:border-[#F2B705]"
+                  placeholder="PIN (Optional)"
+                  className="w-full h-9 rounded-sm bg-[#080c12] border border-white/18 px-3 text-center font-mono text-sm font-bold tracking-[0.28em] text-white placeholder:tracking-normal placeholder:font-normal placeholder:text-[11px] focus:outline-none focus:border-[#F2B705]"
                 />
-                <button
-                  type="submit"
-                  disabled={busyAction}
-                  className="w-full min-h-[46px] rounded-lg bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display font-bold text-base uppercase tracking-wide cursor-pointer"
-                >
-                  {busyAction ? 'Joining...' : user ? 'Join Cloud Match' : 'Join Local Room'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSlotStep('choose')}
-                  className="w-full text-xs text-slate-400 hover:text-white cursor-pointer"
-                >
-                  ← Back
-                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSlotStep('choose')}
+                    className="h-9 rounded-sm bg-white/10 hover:bg-white/18 text-xs font-display font-bold uppercase text-white cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busyAction}
+                    className="h-9 rounded-sm bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display font-extrabold text-xs uppercase tracking-wider cursor-pointer"
+                  >
+                    {busyAction ? '...' : 'Join'}
+                  </button>
+                </div>
               </form>
             )}
 
             {(modalError || authError) && (
-              <p className="rounded-lg bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-xs text-rose-200">
+              <p className="rounded-sm bg-rose-500/15 border border-rose-400/35 px-2.5 py-1.5 text-[11px] text-rose-200 leading-tight">
                 {modalError || authError}
               </p>
             )}

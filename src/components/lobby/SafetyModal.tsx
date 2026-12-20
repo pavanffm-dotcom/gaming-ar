@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ShieldAlert, Thermometer, Smartphone, X, Check } from 'lucide-react';
+import { Check, Smartphone, Thermometer, X } from 'lucide-react';
 import { THERMAL_PROFILES, type ThermalProfileId } from '@/src/lib/engine/rules';
 
 interface SafetyModalProps {
@@ -45,126 +45,102 @@ export default function SafetyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-3"
       role="dialog"
       aria-modal="true"
       aria-labelledby="safety-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[#10161f] border border-white/10 p-6 text-slate-100 shadow-2xl">
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
-          <div>
+      <div className="relative w-full max-w-[340px] sm:max-w-[380px] rounded-lg bg-[#101720] border border-white/20 p-3.5 text-slate-100 shadow-2xl space-y-3">
+        {/* Compact Game Title Header */}
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/12">
+          <div className="flex items-center gap-1.5">
+            <Thermometer className="w-4 h-4 text-[#F2B705]" />
             <h2
               id="safety-modal-title"
-              className="font-display text-xl font-semibold tracking-wide text-white"
+              className="font-display text-base font-extrabold uppercase tracking-wider text-white"
             >
-              Safety &amp; Calibration
+              Heat &amp; Display
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Choose a thermal-safe camera mode to keep Android and iOS devices cool.
-            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close safety modal"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+            aria-label="Close heat settings"
+            className="w-7 h-7 rounded-sm bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Thermal / Battery Camera Profiles */}
-        <section className="mt-5">
-          <div className="flex items-center gap-2 text-sm font-medium text-slate-200 mb-3">
-            <Thermometer className="w-4 h-4 text-cyan-400" />
-            <span>Camera &amp; Heat Mode</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {PROFILE_ORDER.map((id) => {
-              const p = THERMAL_PROFILES[id];
-              const active = thermalProfile === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onSelectThermal(id)}
-                  className={`text-left rounded-xl p-3.5 border transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-cyan-500/12 border-cyan-400/70 text-white'
-                      : 'bg-white/[0.02] border-white/10 text-slate-300 hover:border-white/25'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm">{p.label}</span>
-                    <span className="font-mono text-xs tabular-nums text-cyan-300">
-                      {p.shortLabel}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{p.description}</p>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        {/* 2x2 Compact Profile Buttons */}
+        <div className="grid grid-cols-2 gap-2">
+          {PROFILE_ORDER.map((id) => {
+            const p = THERMAL_PROFILES[id];
+            const active = thermalProfile === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-testid={`thermal-btn-${id}`}
+                onClick={() => onSelectThermal(id)}
+                className={`rounded-md py-2.5 px-3 border text-left transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#F2B705]/20 border-[#F2B705] text-white'
+                    : 'bg-white/[0.04] border-white/12 text-slate-300 hover:border-white/30'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-display text-sm font-bold uppercase tracking-wide">
+                    {id.toUpperCase()}
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 text-[#F2B705]" />}
+                </div>
+                <div className="font-mono text-[10px] text-slate-300 mt-0.5 tabular-nums">
+                  {p.shortLabel}
+                </div>
+              </button>
+            );
+          })}
+        </div>
 
-        {/* Gyroscope & iOS Permission */}
-        <section className="mt-6 pt-5 border-t border-white/10">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
-              <Smartphone className="w-4 h-4 text-cyan-400" />
-              <span>Motion Sensor Access</span>
-            </div>
-            <button
-              type="button"
-              onClick={requestGyro}
-              className="min-h-[40px] px-4 py-2 rounded-lg text-xs font-semibold bg-white/10 hover:bg-white/15 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5"
-            >
-              {gyroStatus === 'granted' ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  Ready
-                </>
-              ) : gyroStatus === 'denied' ? (
-                'Permission Denied'
-              ) : gyroStatus === 'unsupported' ? (
-                'Use Touch/Mouse'
-              ) : (
-                'Enable Gyro'
-              )}
-            </button>
+        {/* Single-Row Gyro Toggle */}
+        <div className="flex items-center justify-between gap-2 rounded-md bg-white/[0.04] border border-white/12 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-xs font-display font-bold uppercase tracking-wide text-slate-200">
+            <Smartphone className="w-3.5 h-3.5 text-cyan-300" />
+            <span>Gyro</span>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-slate-400">
-            Desktop browsers automatically fall back to drag-to-aim and WASD or arrow keys. On iPhone
-            Safari, grant motion permission here or right before starting your match.
-          </p>
-        </section>
-
-        {/* Play Area Safety & HTTPS Note */}
-        <section className="mt-6 pt-5 border-t border-white/10 space-y-2.5 text-xs leading-relaxed text-slate-400">
-          <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
-            <ShieldAlert className="w-4 h-4" />
-            <span>Physical Space &amp; Mobile HTTPS</span>
-          </div>
-          <p>
-            Clear a 2m × 2m floor area before rotating 360° with the rear camera. Stay aware of stairs,
-            traffic, and teammates nearby.
-          </p>
-          <p className="text-slate-300">
-            Mobile cameras and gyroscopes require HTTPS. Deploy via Vercel, run{' '}
-            <code className="font-mono text-cyan-300">next dev --experimental-https</code> on local
-            Wi-Fi, or tunnel port 3000 with <code className="font-mono text-cyan-300">ngrok http 3000</code>.
-          </p>
-        </section>
-
-        <div className="mt-6 flex justify-end">
           <button
             type="button"
-            onClick={onClose}
-            className="min-h-[44px] px-6 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+            onClick={requestGyro}
+            className={`min-h-[32px] px-3 rounded-sm text-[11px] font-display font-bold uppercase tracking-wider cursor-pointer transition-colors flex items-center gap-1 ${
+              gyroStatus === 'granted'
+                ? 'bg-emerald-500/20 border border-emerald-400/50 text-emerald-200'
+                : 'bg-white/12 hover:bg-white/20 text-white'
+            }`}
           >
-            Done
+            {gyroStatus === 'granted' ? (
+              <>
+                <Check className="w-3 h-3" />
+                On
+              </>
+            ) : gyroStatus === 'denied' ? (
+              'Blocked'
+            ) : gyroStatus === 'unsupported' ? (
+              'Touch'
+            ) : (
+              'Enable'
+            )}
           </button>
         </div>
+
+        {/* Crisp Gold Confirm Button */}
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full h-10 rounded-md bg-[#F2B705] hover:bg-[#FFC928] text-slate-950 font-display text-sm font-extrabold uppercase tracking-wider cursor-pointer"
+        >
+          Done
+        </button>
       </div>
     </div>
   );
