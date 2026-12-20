@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Chakra_Petch, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { FirebaseProvider } from '@/src/components/providers/FirebaseProvider';
 import './globals.css';
 
 const chakraPetch = Chakra_Petch({
@@ -63,7 +64,7 @@ export default function RootLayout({
         className="bg-[#090D12] text-[#F1F5F9] font-sans antialiased overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-100"
         suppressHydrationWarning
       >
-        {children}
+        <FirebaseProvider>{children}</FirebaseProvider>
       </body>
     </html>
   );

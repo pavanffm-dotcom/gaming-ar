@@ -1,5 +1,6 @@
 import type { GameMode } from './engine/rules';
 import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from './engine/rules';
+import type { AvatarId } from './squadSlots';
 
 export type TeamSide = 'alpha' | 'bravo' | 'ffa';
 
@@ -12,12 +13,18 @@ export interface PeerPlayer {
   weapon: string;
   beamHex: string;
   lastSeen: number;
+  avatarId?: AvatarId;
+  photoUrl?: string;
+  slotIndex?: number;
+  isHost?: boolean;
+  ready?: boolean;
 }
 
 export type NetMessage =
   | { type: 'presence:announce'; player: PeerPlayer; room: string; mode: GameMode }
   | { type: 'presence:leave'; playerId: string; room: string }
-  | { type: 'score:update'; playerId: string; name: string; score: number; room: string }
+  | { type: 'score:update'; playerId: string; name: string; score: number; hp?: number; weapon?: string; avatarId?: AvatarId; room: string }
+  | { type: 'match:start'; room: string; mode: GameMode; hostId: string }
   | {
       type: 'tag:event';
       room: string;
@@ -113,6 +120,7 @@ export class RoomNetcode {
   private selfPlayer: PeerPlayer | null = null;
   private listeners = new Set<(peers: PeerPlayer[]) => void>();
   private tagListeners = new Set<(msg: Extract<NetMessage, { type: 'tag:event' }>) => void>();
+  private startListeners = new Set<(msg: Extract<NetMessage, { type: 'match:start' }>) => void>();
   private heartbeatId: number | null = null;
   private connectionState: 'local' | 'ws-connected' | 'ws-connecting' = 'local';
 
@@ -223,7 +231,11 @@ export class RoomNetcode {
     this.connectionState = 'local';
   }
 
-  public updateSelf(patch: Partial<Pick<PeerPlayer, 'score' | 'hp' | 'weapon' | 'beamHex' | 'team' | 'name'>>): void {
+  public updateSelf(
+    patch: Partial<
+      Pick<PeerPlayer, 'score' | 'hp' | 'weapon' | 'beamHex' | 'team' | 'name' | 'avatarId' | 'slotIndex' | 'isHost' | 'ready'>
+    >
+  ): void {
     if (!this.selfPlayer) return;
     this.selfPlayer = {
       ...this.selfPlayer,
@@ -237,7 +249,20 @@ export class RoomNetcode {
       playerId: this.selfPlayer.id,
       name: this.selfPlayer.name,
       score: this.selfPlayer.score,
+      hp: this.selfPlayer.hp,
+      weapon: this.selfPlayer.weapon,
+      avatarId: this.selfPlayer.avatarId,
       room: this.room,
+    });
+  }
+
+  public broadcastMatchStart(): void {
+    if (!this.selfPlayer) return;
+    this.sendRaw({
+      type: 'match:start',
+      room: this.room,
+      mode: this.mode,
+      hostId: this.selfPlayer.id,
     });
   }
 
@@ -280,6 +305,13 @@ export class RoomNetcode {
     this.tagListeners.add(cb);
     return () => {
       this.tagListeners.delete(cb);
+    };
+  }
+
+  public subscribeMatchStart(cb: (msg: Extract<NetMessage, { type: 'match:start' }>) => void): () => void {
+    this.startListeners.add(cb);
+    return () => {
+      this.startListeners.delete(cb);
     };
   }
 
@@ -337,9 +369,21 @@ export class RoomNetcode {
     if (msg.type === 'score:update') {
       const p = this.peers.get(msg.playerId);
       if (p) {
-        this.peers.set(msg.playerId, { ...p, score: msg.score, name: msg.name, lastSeen: Date.now() });
+        this.peers.set(msg.playerId, {
+          ...p,
+          score: msg.score,
+          name: msg.name,
+          hp: msg.hp ?? p.hp,
+          weapon: msg.weapon ?? p.weapon,
+          avatarId: msg.avatarId ?? p.avatarId,
+          lastSeen: Date.now(),
+        });
         this.emitPeers();
       }
+      return;
+    }
+    if (msg.type === 'match:start') {
+      this.startListeners.forEach((cb) => cb(msg));
       return;
     }
     if (msg.type === 'tag:event') {

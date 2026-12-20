@@ -1,0 +1,192 @@
+{
+  "entities": {
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Shared multiplayer room metadata for Free-For-All or 3v3 Teams AR matches.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[A-Z0-9]{4}$",
+          "description": "Four-character uppercase room join code."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ffa", "teams"],
+          "description": "Multiplayer match mode."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "Current room lifecycle state."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display handle of the room host."
+        },
+        "maxPlayers": {
+          "type": "number",
+          "description": "Maximum allowed players in this room (4 for ffa, 6 for teams)."
+        },
+        "playerCount": {
+          "type": "number",
+          "description": "Current number of joined players."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest room state update."
+        }
+      },
+      "required": ["code", "mode", "status", "hostUid", "hostName", "maxPlayers", "playerCount", "createdAt", "updatedAt"]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Public, non-PII player loadout and live match score inside a room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Public callsign displayed in squad slots."
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": ["cyan", "amber", "emerald", "rose", "violet", "slate"],
+          "description": "Selected tactical avatar crest theme."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional public HTTPS avatar URL."
+        },
+        "slotIndex": {
+          "type": "number",
+          "description": "Seated slot index (0..5)."
+        },
+        "team": {
+          "type": "string",
+          "enum": ["ffa", "alpha", "bravo"],
+          "description": "Assigned team side."
+        },
+        "weapon": {
+          "type": "string",
+          "enum": ["smg", "pistol", "rifle", "sniper", "plasma"],
+          "description": "Equipped 3D weapon identifier."
+        },
+        "beamHex": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "description": "Hex color of the player's laser beam."
+        },
+        "score": {
+          "type": "number",
+          "description": "Live match score."
+        },
+        "hp": {
+          "type": "number",
+          "description": "Current player health (0..100)."
+        },
+        "ready": {
+          "type": "boolean",
+          "description": "Lobby ready toggle."
+        },
+        "isHost": {
+          "type": "boolean",
+          "description": "Whether this player created the room."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest player update."
+        }
+      },
+      "required": ["uid", "name", "avatarId", "photoUrl", "slotIndex", "team", "weapon", "beamHex", "score", "hp", "ready", "isHost", "joinedAt", "updatedAt"]
+    },
+    "MatchEvent": {
+      "title": "MatchEvent",
+      "description": "Immutable combat hit/tag event broadcast inside a match room.",
+      "type": "object",
+      "properties": {
+        "attackerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the firing player."
+        },
+        "attackerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Display callsign of the firing player."
+        },
+        "targetLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Label of the drone or target hit."
+        },
+        "damage": {
+          "type": "number",
+          "description": "Damage dealt (1..500)."
+        },
+        "isCrit": {
+          "type": "boolean",
+          "description": "Whether the hit struck a weak point."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the event was recorded."
+        }
+      },
+      "required": ["attackerUid", "attackerName", "targetLabel", "damage", "isCrit", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "Active multiplayer room documents indexed by 4-character join code."
+    },
+    "/rooms/{roomCode}/players/{playerUid}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Joined players (max 6) and their public loadout/score state inside a room."
+    },
+    "/rooms/{roomCode}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/MatchEvent" },
+      "description": "Recent combat tag/kill events scoped to joined room members."
+    }
+  }
+}

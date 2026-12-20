@@ -1,4 +1,5 @@
 import type { ThermalProfileId } from './engine/rules';
+import { AVATAR_PRESETS, type AvatarId } from './squadSlots';
 
 export type WeaponId = 'smg' | 'pistol' | 'rifle' | 'sniper' | 'plasma';
 
@@ -214,6 +215,7 @@ export interface LoadoutConfig {
   beamColor: BeamColorId;
   thermalProfile: ThermalProfileId;
   playerName: string;
+  avatarId: AvatarId;
 }
 
 export const DEFAULT_LOADOUT: LoadoutConfig = {
@@ -222,6 +224,7 @@ export const DEFAULT_LOADOUT: LoadoutConfig = {
   beamColor: 'cyan',
   thermalProfile: 'eco',
   playerName: 'Agent-01',
+  avatarId: 'cyan',
 };
 
 const STORAGE_KEY = 'pulsegrid_ar_loadout_v1';
@@ -286,12 +289,18 @@ export function loadLoadout(): LoadoutConfig {
         ? parsed.playerName.trim().slice(0, 16)
         : DEFAULT_LOADOUT.playerName;
 
+    const avatarId: AvatarId =
+      parsed.avatarId && parsed.avatarId in AVATAR_PRESETS
+        ? (parsed.avatarId as AvatarId)
+        : DEFAULT_LOADOUT.avatarId;
+
     return {
       primaryWeapon,
       attachments,
       beamColor,
       thermalProfile,
       playerName,
+      avatarId,
     };
   } catch {
     return DEFAULT_LOADOUT;

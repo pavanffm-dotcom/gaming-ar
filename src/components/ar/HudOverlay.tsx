@@ -54,6 +54,7 @@ export default function HudOverlay({
   damageNumbers,
   roomCode,
   peers,
+  tagFeed,
   muted,
   autoWallCover,
   onToggleAutoWallCover,
@@ -333,6 +334,32 @@ export default function HudOverlay({
             </div>
           )}
 
+          {/* Compact Paired Squad Scoreboard & Latest Tag Event (only visible in multiplayer matches) */}
+          {peers.length > 1 && (
+            <div
+              data-testid="hud-paired-roster"
+              className="fixed top-16 sm:top-14 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 pointer-events-none"
+            >
+              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#12171e]/78 border border-white/15">
+                {peers.slice(0, 4).map((p) => (
+                  <div key={p.id} className="flex items-center gap-1 text-[10px] font-mono text-white">
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: p.beamHex }}
+                    />
+                    <span className="max-w-[60px] truncate">{p.name}</span>
+                    <span className="text-amber-300 font-bold tabular-nums">{p.score}</span>
+                  </div>
+                ))}
+              </div>
+              {tagFeed[0] && (
+                <div className="px-2.5 py-0.5 rounded-full bg-black/65 border border-white/15 text-[9px] font-mono uppercase tracking-wide text-cyan-200 whitespace-nowrap">
+                  {tagFeed[0].attackerName} → {tagFeed[0].targetLabel} ({tagFeed[0].damage})
+                </div>
+              )}
+            </div>
+          )}
+
           {/* LEFT EDGE: Vertical White Health Bar + Numeric Value */}
           <div className="fixed left-4 sm:left-6 top-24 sm:top-24 [@media(max-height:500px)]:top-[72px] flex flex-col items-center gap-1.5 pointer-events-none">
             <span
@@ -606,6 +633,28 @@ export default function HudOverlay({
                 {peers.length > 1 ? ` · ${peers.length} paired` : ''}
               </p>
             </div>
+
+            {peers.length > 1 && (
+              <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 space-y-1.5 text-left">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                  Paired Squad Scores
+                </div>
+                {peers.slice(0, 6).map((p, i) => (
+                  <div key={p.id} className="flex items-center justify-between text-xs text-slate-100">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: p.beamHex }}
+                      />
+                      <span className="truncate">
+                        #{i + 1} {p.name}
+                      </span>
+                    </span>
+                    <span className="font-mono font-bold text-amber-300 tabular-nums">{p.score}</span>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <button

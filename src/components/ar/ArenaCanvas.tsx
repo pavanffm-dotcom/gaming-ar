@@ -14,6 +14,13 @@ import {
   type GameMode,
   type ThermalProfileId,
 } from '@/src/lib/engine/rules';
+import { useFirebaseAuth } from '@/src/components/providers/FirebaseProvider';
+import {
+  recordCloudTagEvent,
+  subscribeCloudEvents,
+  subscribeCloudPlayers,
+  updateCloudPlayer,
+} from '@/src/lib/cloudRooms';
 import {
   getOrCreatePlayerId,
   loadRoomSession,
@@ -91,6 +98,20 @@ export default function ArenaCanvas() {
   const [tagFeed, setTagFeed] = useState<Extract<NetMessage, { type: 'tag:event' }>[]>([]);
   const [roomCode, setRoomCode] = useState('SOLO');
 
+  const { user, authReady } = useFirebaseAuth();
+  const isCloudMode = searchParams.get('cloud') === '1';
+  const lastCloudSyncRef = useRef<{ ts: number; score: number; hp: number; weapon: string }>({
+    ts: 0,
+    score: -1,
+    hp: -1,
+    weapon: '',
+  });
+  const lastCloudTagTsRef = useRef(0);
+  const cloudUserRef = useRef(user);
+  useEffect(() => {
+    cloudUserRef.current = user;
+  }, [user]);
+
   const stopCameraTracks = useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
@@ -156,12 +177,48 @@ export default function ArenaCanvas() {
     document.body.dataset.state = 'title';
 
     const engine = new ArenaEngine(container, effectiveLoadout, {
-      onHudUpdate: (snapshot) => setHud(snapshot),
+      onHudUpdate: (snapshot) => {
+        setHud(snapshot);
+        // Throttled Firestore score/HP sync (never per frame; >= 1.4s cadence)
+        const activeUser = cloudUserRef.current;
+        if (isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
+          const prev = lastCloudSyncRef.current;
+          const now = Date.now();
+          const scoreVal = Math.round(snapshot.score);
+          const hpVal = Math.round(snapshot.hp);
+          const changed =
+            scoreVal !== prev.score ||
+            hpVal !== prev.hp ||
+            snapshot.weaponId !== prev.weapon;
+          if (changed && now - prev.ts >= 1400) {
+            lastCloudSyncRef.current = { ts: now, score: scoreVal, hp: hpVal, weapon: snapshot.weaponId };
+            updateCloudPlayer(resolvedRoom, activeUser.uid, {
+              score: scoreVal,
+              hp: hpVal,
+              weapon: snapshot.weaponId,
+            }).catch(() => {});
+          }
+        }
+      },
       onDamageNumber: (evt) => {
         setDamageNumbers((prev) => [...prev.slice(-10), evt]);
         window.setTimeout(() => {
           setDamageNumbers((prev) => prev.filter((item) => item.id !== evt.id));
         }, 880);
+        // Throttled Firestore hit/tag broadcast for paired friends
+        const activeUser = cloudUserRef.current;
+        if (isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
+          const now = Date.now();
+          if (evt.isCrit || now - lastCloudTagTsRef.current >= 900) {
+            lastCloudTagTsRef.current = now;
+            recordCloudTagEvent(resolvedRoom, activeUser, {
+              attackerName: effectiveLoadout.playerName,
+              targetLabel: evt.label || (evt.isCrit ? 'WEAK POINT' : 'DRONE'),
+              damage: evt.value,
+              isCrit: evt.isCrit,
+            }).catch(() => {});
+          }
+        }
       },
     });
     engineRef.current = engine;
@@ -207,6 +264,57 @@ export default function ArenaCanvas() {
     // Mount once
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Subscribe to live Firestore squad roster & tag events when in a cloud match
+  useEffect(() => {
+    if (!isCloudMode || !authReady || !user || !roomCode || roomCode === 'SOLO') return;
+    const unsubPlayers = subscribeCloudPlayers(
+      roomCode,
+      (cloudList) => {
+        const mapped: PeerPlayer[] = cloudList
+          .map((p) => ({
+            id: p.uid,
+            name: p.name,
+            team: p.team,
+            score: p.score,
+            hp: p.hp,
+            weapon: p.weapon,
+            beamHex: p.beamHex,
+            avatarId: p.avatarId,
+            photoUrl: p.photoUrl || undefined,
+            slotIndex: p.slotIndex,
+            isHost: p.isHost,
+            ready: p.ready,
+            lastSeen: Date.now(),
+          }))
+          .sort((a, b) => b.score - a.score);
+        setPeers(mapped);
+      },
+      () => {}
+    );
+    const unsubEvents = subscribeCloudEvents(
+      roomCode,
+      (events) => {
+        setTagFeed(
+          events.slice(0, 4).map((ev) => ({
+            type: 'tag:event',
+            room: roomCode,
+            attackerId: ev.attackerUid,
+            attackerName: ev.attackerName,
+            targetLabel: ev.targetLabel,
+            damage: ev.damage,
+            isCrit: ev.isCrit,
+            ts: ev.createdAt?.toMillis?.() || Date.now(),
+          }))
+        );
+      },
+      () => {}
+    );
+    return () => {
+      unsubPlayers();
+      unsubEvents();
+    };
+  }, [isCloudMode, authReady, user, roomCode]);
 
   // Zero-heat rear camera close-wall cover detector (tiny 16x12 sample every 400ms)
   useEffect(() => {
