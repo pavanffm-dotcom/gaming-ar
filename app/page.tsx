@@ -81,9 +81,9 @@ const GunPreviewCanvas = dynamic(() => import('@/src/components/ar/GunPreviewCan
 });
 
 const MODE_OPTIONS: { id: GameMode; label: string; sub: string; cap: number }[] = [
-  { id: 'solo', label: 'Solo Arena', sub: 'Selected: AR Waves', cap: 1 },
-  { id: 'ffa', label: 'Free-For-All', sub: 'Selected: 4-Player Squad', cap: 4 },
-  { id: 'teams', label: '3v3 Teams', sub: 'Selected: Alpha vs Bravo', cap: 6 },
+  { id: 'solo', label: 'Solo Practice', sub: 'Bot Practice · AR Waves', cap: 1 },
+  { id: 'ffa', label: '1v1 / Free-For-All', sub: 'Real Players · Zero Bots', cap: 4 },
+  { id: 'teams', label: '3v3 Teams', sub: 'Alpha vs Bravo · Zero Bots', cap: 6 },
 ];
 
 type ActiveModal = 'none' | 'mode' | 'guns' | 'profile' | 'slot' | 'safety';

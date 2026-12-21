@@ -235,6 +235,64 @@ export function canDealPvpDamage(occlusion: PersonOcclusionResult | null): boole
   return occlusion.reason === 'clear' && occlusion.visible && !occlusion.blocked && occlusion.targetBox !== null;
 }
 
+export interface PvpShotGateResult {
+  allowed: boolean;
+  mode: 'camera' | 'gps' | 'blocked' | 'none';
+  isCrit: boolean;
+  blockedBy: string | null;
+}
+
+/**
+ * Light Wars AR dual-sensor hit gate:
+ * 1. Real-world wall/object cover (chair, car, plant, door, close wall) ALWAYS blocks (0 DMG).
+ * 2. Exposed human detected under crosshair -> camera AI lock (1.5x headshot on upper box).
+ * 3. Server-tracked opponent phone GPS beacon aligned in forward crosshair cone (±18°)
+ *    with no blocking cover -> GPS lock (real weapon damage even from far away or dim lighting).
+ */
+export function resolvePvpShotGate(params: {
+  occlusion: PersonOcclusionResult | null;
+  targetHasGps: boolean;
+  targetRelBearingDeg: number;
+  gpsLockHalfConeDeg?: number;
+}): PvpShotGateResult {
+  const { occlusion, targetHasGps, targetRelBearingDeg } = params;
+  const cone = Math.max(8, Math.min(35, params.gpsLockHalfConeDeg ?? 18));
+
+  if (occlusion?.blocked) {
+    return {
+      allowed: false,
+      mode: 'blocked',
+      isCrit: false,
+      blockedBy: occlusion.blockedBy || 'COVER',
+    };
+  }
+
+  if (canDealPvpDamage(occlusion)) {
+    return {
+      allowed: true,
+      mode: 'camera',
+      isCrit: Boolean(occlusion?.isHeadshot),
+      blockedBy: null,
+    };
+  }
+
+  if (targetHasGps && Number.isFinite(targetRelBearingDeg) && Math.abs(targetRelBearingDeg) <= cone) {
+    return {
+      allowed: true,
+      mode: 'gps',
+      isCrit: false,
+      blockedBy: null,
+    };
+  }
+
+  return {
+    allowed: false,
+    mode: 'none',
+    isCrit: false,
+    blockedBy: null,
+  };
+}
+
 export function applyIncomingPvpHit(
   currentHp: number,
   alreadyAlive: boolean,

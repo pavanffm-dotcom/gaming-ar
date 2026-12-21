@@ -67,6 +67,10 @@ export interface CloudPlayerDoc {
   eliminatedByName: string;
   ready: boolean;
   isHost: boolean;
+  lat?: number;
+  lng?: number;
+  headingDeg?: number;
+  locationTs?: number;
   joinedAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -444,6 +448,10 @@ export async function updateCloudPlayer(
       | 'ready'
       | 'slotIndex'
       | 'team'
+      | 'lat'
+      | 'lng'
+      | 'headingDeg'
+      | 'locationTs'
     >
   >
 ): Promise<void> {
@@ -466,6 +474,18 @@ export async function updateCloudPlayer(
   if (patch.ready !== undefined) payload.ready = Boolean(patch.ready);
   if (patch.slotIndex !== undefined) payload.slotIndex = Math.max(0, Math.min(5, Math.floor(patch.slotIndex)));
   if (patch.team !== undefined) payload.team = patch.team;
+  if (typeof patch.lat === 'number' && Number.isFinite(patch.lat) && patch.lat >= -90 && patch.lat <= 90) {
+    payload.lat = Number(patch.lat.toFixed(6));
+  }
+  if (typeof patch.lng === 'number' && Number.isFinite(patch.lng) && patch.lng >= -180 && patch.lng <= 180) {
+    payload.lng = Number(patch.lng.toFixed(6));
+  }
+  if (typeof patch.headingDeg === 'number' && Number.isFinite(patch.headingDeg)) {
+    payload.headingDeg = Math.round(((patch.headingDeg % 360) + 360) % 360) % 360;
+  }
+  if (typeof patch.locationTs === 'number' && Number.isFinite(patch.locationTs) && patch.locationTs >= 0) {
+    payload.locationTs = Math.floor(patch.locationTs);
+  }
 
   const path = `rooms/${clean}/players/${uid}`;
   try {

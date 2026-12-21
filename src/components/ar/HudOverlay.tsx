@@ -354,8 +354,8 @@ export default function HudOverlay({
             />
           </div>
 
-          {/* TOP-CENTER: Charcoal Tactical Status Pill (TARGET DOWN · ...) */}
-          {hud.bannerText && (
+          {/* TOP-CENTER: Charcoal Tactical Status Pill (Solo mode — PvP uses the live compass radar + status badge) */}
+          {!isPvpMode && hud.bannerText && (
             <div className="fixed top-16 sm:top-4 left-1/2 -translate-x-1/2 z-30 px-4 sm:px-5 py-1.5 rounded-full bg-[#1a1f24]/85 border border-white/10 font-display text-[11px] sm:text-sm font-bold tracking-wider uppercase text-white whitespace-nowrap shadow-lg">
               {hud.bannerText}
             </div>
@@ -414,32 +414,34 @@ export default function HudOverlay({
             )}
           </div>
 
-          {/* LOWER-LEFT: Circular Grenade Button (clean spacing above-right of AIM) */}
-          <div className="fixed left-[92px] sm:left-[144px] [@media(max-height:500px)]:left-[108px] bottom-[124px] sm:bottom-[108px] [@media(max-height:500px)]:bottom-[30px] pointer-events-auto">
-            <button
-              type="button"
-              tabIndex={-1}
-              disabled={hud.grenades <= 0}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onGrenade();
-              }}
-              aria-label="Throw grenade"
-              className={`relative w-12 h-12 sm:w-14 sm:h-14 [@media(max-height:500px)]:w-12 [@media(max-height:500px)]:h-12 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer shadow-[0_4px_14px_rgba(0,0,0,0.45)] ${
-                hud.grenades > 0
-                  ? 'border-white bg-black/38 hover:bg-black/55 active:scale-95 text-white'
-                  : 'border-white/40 bg-black/25 text-white/40 cursor-not-allowed'
-              }`}
-            >
-              <Bomb className="w-5 h-5 sm:w-6 sm:h-6" />
-              <span
-                data-testid="hud-grenades"
-                className="absolute -top-1 -right-1 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white text-slate-950 font-display text-[11px] sm:text-xs font-extrabold flex items-center justify-center shadow"
+          {/* LOWER-LEFT: Circular Grenade Button (Solo Arena only) */}
+          {!isPvpMode && (
+            <div className="fixed left-[92px] sm:left-[144px] [@media(max-height:500px)]:left-[108px] bottom-[124px] sm:bottom-[108px] [@media(max-height:500px)]:bottom-[30px] pointer-events-auto">
+              <button
+                type="button"
+                tabIndex={-1}
+                disabled={hud.grenades <= 0}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onGrenade();
+                }}
+                aria-label="Throw grenade"
+                className={`relative w-12 h-12 sm:w-14 sm:h-14 [@media(max-height:500px)]:w-12 [@media(max-height:500px)]:h-12 rounded-full border-2 flex items-center justify-center transition-all cursor-pointer shadow-[0_4px_14px_rgba(0,0,0,0.45)] ${
+                  hud.grenades > 0
+                    ? 'border-white bg-black/38 hover:bg-black/55 active:scale-95 text-white'
+                    : 'border-white/40 bg-black/25 text-white/40 cursor-not-allowed'
+                }`}
               >
-                {hud.grenades}
-              </span>
-            </button>
-          </div>
+                <Bomb className="w-5 h-5 sm:w-6 sm:h-6" />
+                <span
+                  data-testid="hud-grenades"
+                  className="absolute -top-1 -right-1 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white text-slate-950 font-display text-[11px] sm:text-xs font-extrabold flex items-center justify-center shadow"
+                >
+                  {hud.grenades}
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* BOTTOM-LEFT: Large Circular AIM Button */}
           <div

@@ -788,7 +788,59 @@ export class ArenaEngine {
       this.clearPools();
       this.lockedTargetName = null;
       this.enemyBlockedNoticeTimer = 0;
+      this.vitals = {
+        hp: Math.min(100, Math.max(0, this.vitals.hp)),
+        maxHp: 100,
+        shield: 0,
+        maxShield: 0,
+        timeSinceLastHit: 10,
+      };
     }
+    this.pushHud(true);
+  }
+
+  public setExternalPvpHp(nextHp: number): void {
+    if (!this.pvpMode) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(nextHp)));
+    if (this.vitals.hp === clamped && this.vitals.shield === 0) return;
+    this.vitals = {
+      hp: clamped,
+      maxHp: 100,
+      shield: 0,
+      maxShield: 0,
+      timeSinceLastHit: 0,
+    };
+    this.pushHud(true);
+  }
+
+  public applyExternalPvpDamage(
+    nextHp: number,
+    maxHp: number,
+    isCrit: boolean,
+    attackerName?: string
+  ): void {
+    const clampedMax = Math.max(1, Math.round(maxHp));
+    const clampedHp = Math.max(0, Math.min(clampedMax, Math.round(nextHp)));
+    this.vitals = {
+      hp: clampedHp,
+      maxHp: clampedMax,
+      shield: 0,
+      maxShield: 0,
+      timeSinceLastHit: 0,
+    };
+    this.damageFlash = isCrit ? 0.95 : 0.72;
+    this.damageDirAngle = 0;
+    this.damageDirSeq++;
+    this.trauma = Math.min(1, this.trauma + (isCrit ? 0.65 : 0.42));
+    if (attackerName) {
+      this.showBanner(`HIT BY ${attackerName.toUpperCase()}${isCrit ? ' · HEADSHOT' : ''}`, 1.6);
+    }
+    this.pushHud(true);
+  }
+
+  public triggerPvpHitMarker(isCrit: boolean): void {
+    this.hitMarkerKind = isCrit ? 'crit' : 'normal';
+    this.hitMarkerSeq++;
     this.pushHud(true);
   }
 
@@ -879,7 +931,9 @@ export class ArenaEngine {
     this.keys.clear();
     this.fireHeld = false;
     this.pointerDown = false;
-    this.vitals = { hp: 100, maxHp: 100, shield: 50, maxShield: 50, timeSinceLastHit: 10 };
+    this.vitals = this.pvpMode
+      ? { hp: 100, maxHp: 100, shield: 0, maxShield: 0, timeSinceLastHit: 10 }
+      : { hp: 100, maxHp: 100, shield: 50, maxShield: 50, timeSinceLastHit: 10 };
     this.wave = 1;
     this.matchTimeRemaining = 180;
     this.score = 0;
@@ -1656,8 +1710,10 @@ export class ArenaEngine {
       this.fireShot();
     }
 
-    // Player shield recharge
-    this.vitals = stepShieldRecharge(this.vitals, dt);
+    // Player shield recharge (Solo Arena only — PvP uses real server-synced 100 HP)
+    if (!this.pvpMode) {
+      this.vitals = stepShieldRecharge(this.vitals, dt);
+    }
 
     // Update projectiles, grenades & patrolling enemies (no bots or virtual walls in PvP)
     this.updateLasers(dt);

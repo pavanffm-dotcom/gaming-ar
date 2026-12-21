@@ -32,12 +32,18 @@ import {
 } from '@/src/lib/cloudRooms';
 import {
   applyIncomingPvpHit,
-  canDealPvpDamage,
   computeCountdownRemaining,
   determineMatchWinner,
   evaluatePersonOcclusion,
+  resolvePvpShotGate,
   type PersonOcclusionResult,
 } from '@/src/lib/engine/pvpRules';
+import {
+  computeBearingDeg,
+  computeRelativeAngleDeg,
+  isValidGeoPoint,
+  type GeoPoint,
+} from '@/src/lib/engine/geoRadar';
 import {
   getOrCreatePlayerId,
   loadRoomSession,
@@ -137,6 +143,10 @@ export default function ArenaCanvas() {
   const [tagBusy, setTagBusy] = useState(false);
   const [lastTagStatus, setLastTagStatus] = useState<string | null>(null);
   const [detectorStatus, setDetectorStatus] = useState<DetectorStatus>('idle');
+  const [selfGeo, setSelfGeo] = useState<GeoPoint | null>(null);
+  const [selfHeadingDeg, setSelfHeadingDeg] = useState(0);
+  const [gpsStatus, setGpsStatus] = useState<'idle' | 'active' | 'denied' | 'unavailable'>('idle');
+  const [lastIncomingHit, setLastIncomingHit] = useState<string | null>(null);
   const [isPvpMode, setIsPvpMode] = useState(() => {
     const modeParam = searchParams.get('mode');
     return searchParams.get('cloud') === '1' || modeParam === 'ffa' || modeParam === 'teams';
@@ -145,14 +155,16 @@ export default function ArenaCanvas() {
   const { user, profile, authReady } = useFirebaseAuth();
   const isCloudMode = searchParams.get('cloud') === '1';
   const lastPvpFireMsRef = useRef(0);
+  const lastGeoSyncMsRef = useRef(0);
+  const matchBootMsRef = useRef(0);
+  const headingRef = useRef(0);
+  const autoStartedCloudRef = useRef(false);
   const wallCoverRef = useRef(false);
   useEffect(() => {
     wallCoverRef.current = hud.inCover;
   }, [hud.inCover]);
-  const lastCloudSyncRef = useRef<{ ts: number; score: number; hp: number; weapon: string }>({
+  const lastCloudSyncRef = useRef<{ ts: number; weapon: string }>({
     ts: 0,
-    score: -1,
-    hp: -1,
     weapon: '',
   });
   const lastCloudTagTsRef = useRef(0);
@@ -277,22 +289,14 @@ export default function ArenaCanvas() {
       {
         onHudUpdate: (snapshot) => {
           setHud(snapshot);
-          // Throttled Firestore score/HP sync (never per frame; >= 1.4s cadence)
+          // Throttled Firestore weapon sync only (NEVER overwrite server-synced PvP HP from local engine!)
           const activeUser = cloudUserRef.current;
           if (isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
             const prev = lastCloudSyncRef.current;
             const now = Date.now();
-            const scoreVal = Math.round(snapshot.score);
-            const hpVal = Math.round(snapshot.hp);
-            const changed =
-              scoreVal !== prev.score ||
-              hpVal !== prev.hp ||
-              snapshot.weaponId !== prev.weapon;
-            if (changed && now - prev.ts >= 1400) {
-              lastCloudSyncRef.current = { ts: now, score: scoreVal, hp: hpVal, weapon: snapshot.weaponId };
+            if (snapshot.weaponId !== prev.weapon && now - prev.ts >= 1200) {
+              lastCloudSyncRef.current = { ts: now, weapon: snapshot.weaponId };
               updateCloudPlayer(resolvedRoom, activeUser.uid, {
-                score: scoreVal,
-                hp: hpVal,
                 weapon: snapshot.weaponId,
               }).catch(() => {});
             }
@@ -368,10 +372,22 @@ export default function ArenaCanvas() {
   // Subscribe to live Firestore room, roster, tag feed, and incoming PvP hits
   useEffect(() => {
     if (!isCloudMode || !authReady || !user || !roomCode || roomCode === 'SOLO') return;
+    if (matchBootMsRef.current === 0) {
+      matchBootMsRef.current = Date.now();
+    }
     const unsubRoom = subscribeCloudRoom(
       roomCode,
       (docData) => {
         setCloudRoom(docData);
+        if (docData) {
+          setIsPvpMode(true);
+          engineRef.current?.setPvpMode(true);
+          if (docData.status === 'playing' && !autoStartedCloudRef.current) {
+            autoStartedCloudRef.current = true;
+            engineRef.current?.startGame();
+            engineRef.current?.setExternalPvpHp(selfHpRef.current);
+          }
+        }
         if (docData?.status === 'finished' && !statsRecordedRef.current) {
           statsRecordedRef.current = true;
           const self = cloudPlayers.find((p) => p.uid === user.uid);
@@ -393,6 +409,7 @@ export default function ArenaCanvas() {
         if (me) {
           selfHpRef.current = me.hp;
           selfAliveRef.current = me.alive;
+          engineRef.current?.setExternalPvpHp(me.hp);
         }
         const mapped: PeerPlayer[] = cloudList
           .map((p) => ({
@@ -438,6 +455,16 @@ export default function ArenaCanvas() {
       user.uid,
       (hits) => {
         hits.forEach((hit) => {
+          const hitTs = hit.createdAt?.toMillis?.();
+          if (
+            selfHpRef.current < 100 &&
+            typeof hitTs === 'number' &&
+            hitTs > 0 &&
+            hitTs < matchBootMsRef.current - 2000
+          ) {
+            processedHitIdsRef.current.add(hit.id);
+            return;
+          }
           const outcome = applyIncomingPvpHit(
             selfHpRef.current,
             selfAliveRef.current,
@@ -449,6 +476,19 @@ export default function ArenaCanvas() {
           selfHpRef.current = outcome.nextHp;
           selfAliveRef.current = outcome.nextAlive;
           audioEngine.playPlayerHurt(false);
+          engineRef.current?.applyExternalPvpDamage(
+            outcome.nextHp,
+            100,
+            Boolean(hit.isCrit),
+            hit.attackerName
+          );
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(hit.isCrit ? [90, 40, 140] : [70, 30, 100]);
+          }
+          setLastIncomingHit(
+            `HIT BY ${hit.attackerName.toUpperCase()} -${outcome.damageApplied} (${hit.weapon.toUpperCase()})`
+          );
+          window.setTimeout(() => setLastIncomingHit(null), 1900);
           updateCloudPlayer(roomCode, user.uid, {
             hp: outcome.nextHp,
             alive: outcome.nextAlive,
@@ -512,6 +552,113 @@ export default function ArenaCanvas() {
       }
     }
   }, [isCloudMode, cloudRoom, cloudPlayers]);
+
+  // Live phone-to-phone compass heading for Light Wars AR opponent radar
+  useEffect(() => {
+    if (!isPvpMode || typeof window === 'undefined') return;
+    let lastEmit = 0;
+    const handleOri = (e: DeviceOrientationEvent) => {
+      const webkitHeading = (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
+      let nextHeading: number | null = null;
+      if (typeof webkitHeading === 'number' && Number.isFinite(webkitHeading)) {
+        nextHeading = webkitHeading;
+      } else if (typeof e.alpha === 'number' && Number.isFinite(e.alpha)) {
+        nextHeading = (360 - e.alpha) % 360;
+      }
+      if (nextHeading === null) return;
+      const normalized = ((nextHeading % 360) + 360) % 360;
+      headingRef.current = normalized;
+      const now = Date.now();
+      if (now - lastEmit >= 120) {
+        lastEmit = now;
+        setSelfHeadingDeg(Math.round(normalized));
+      }
+    };
+    window.addEventListener('deviceorientationabsolute', handleOri as EventListener, true);
+    window.addEventListener('deviceorientation', handleOri, true);
+    return () => {
+      window.removeEventListener('deviceorientationabsolute', handleOri as EventListener, true);
+      window.removeEventListener('deviceorientation', handleOri, true);
+    };
+  }, [isPvpMode]);
+
+  // Live throttled GPS broadcast into Firestore so opponents see real direction & distance in meters
+  useEffect(() => {
+    if (!isCloudMode || !authReady || !user || !roomCode || roomCode === 'SOLO') return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      const t = window.setTimeout(() => setGpsStatus('unavailable'), 0);
+      return () => window.clearTimeout(t);
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        if (!isValidGeoPoint(latitude, longitude)) return;
+        setSelfGeo({ lat: latitude, lng: longitude });
+        setGpsStatus('active');
+        const now = Date.now();
+        if (now - lastGeoSyncMsRef.current >= 2200) {
+          lastGeoSyncMsRef.current = now;
+          updateCloudPlayer(roomCode, user.uid, {
+            lat: latitude,
+            lng: longitude,
+            headingDeg: headingRef.current,
+            locationTs: now,
+          }).catch(() => {});
+        }
+      },
+      (err) => {
+        if (err.code === 1) {
+          setGpsStatus('denied');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [isCloudMode, authReady, user, roomCode]);
+
+  const handleRequestGps = useCallback(async () => {
+    if (typeof window !== 'undefined') {
+      const Ori = window.DeviceOrientationEvent as unknown as {
+        requestPermission?: () => Promise<'granted' | 'denied'>;
+      };
+      if (typeof Ori?.requestPermission === 'function') {
+        try {
+          await Ori.requestPermission();
+        } catch {
+          // Ignore optional compass permission rejection
+        }
+      }
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('unavailable');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        if (!isValidGeoPoint(latitude, longitude)) return;
+        setSelfGeo({ lat: latitude, lng: longitude });
+        setGpsStatus('active');
+        if (isCloudMode && user && roomCode && roomCode !== 'SOLO') {
+          lastGeoSyncMsRef.current = Date.now();
+          updateCloudPlayer(roomCode, user.uid, {
+            lat: latitude,
+            lng: longitude,
+            headingDeg: headingRef.current,
+            locationTs: Date.now(),
+          }).catch(() => {});
+        }
+      },
+      (err) => {
+        setGpsStatus(err.code === 1 ? 'denied' : 'unavailable');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }, [isCloudMode, user, roomCode]);
 
   // Live on-device coco-ssd person + real-world object occlusion detection for PvP AR matches
   useEffect(() => {
@@ -669,22 +816,51 @@ export default function ArenaCanvas() {
     if (now - lastPvpFireMsRef.current < 260) return;
     lastPvpFireMsRef.current = now;
 
-    // Strictly block damage unless an exposed real human is clearly visible and unblocked on camera
-    if (!canDealPvpDamage(occlusion)) {
-      const blockMsg = occlusion?.blocked
-        ? `BLOCKED BY ${occlusion.blockedBy || 'COVER'} · 0 DMG`
-        : detectorStatus === 'loading'
-          ? 'AI LOADING · HOLD AIM'
-          : !hud.cameraActive
-            ? 'CAMERA OFF · 0 DMG'
-            : 'NO PERSON IN SIGHT · 0 DMG';
+    const selfPlayer = user ? cloudPlayers.find((p) => p.uid === user.uid) : null;
+    if (selfPlayer && !selfPlayer.alive) return;
+
+    const opponents = user
+      ? cloudPlayers.filter((p) => {
+          if (p.uid === user.uid || !p.alive) return false;
+          if (cloudRoom?.mode === 'teams' && selfPlayer) return p.team !== selfPlayer.team;
+          return true;
+        })
+      : [];
+    const target = opponents.find((o) => o.uid === selectedTargetUid) || opponents[0] || null;
+    const targetHasGps = Boolean(selfGeo && target && isValidGeoPoint(target.lat, target.lng));
+    const targetRelBearingDeg =
+      targetHasGps && selfGeo && target
+        ? computeRelativeAngleDeg(
+            computeBearingDeg(selfGeo, { lat: target.lat as number, lng: target.lng as number }),
+            selfHeadingDeg
+          )
+        : 180;
+
+    // Dual-sensor Light Wars AR hit gate: camera AI lock OR server-tracked GPS beacon lock, blocked behind real cover
+    const gate = resolvePvpShotGate({
+      occlusion: hud.cameraActive ? occlusion : null,
+      targetHasGps,
+      targetRelBearingDeg,
+    });
+
+    if (!gate.allowed) {
+      const blockMsg =
+        gate.mode === 'blocked'
+          ? `BLOCKED BY ${gate.blockedBy || 'COVER'} · 0 DMG`
+          : detectorStatus === 'loading' && !targetHasGps
+            ? 'AI LOADING · ENABLE GPS'
+            : !hud.cameraActive && !targetHasGps
+              ? 'TURN ON CAMERA OR GPS'
+              : targetHasGps
+                ? 'AIM AT OPPONENT BEACON'
+                : 'NO PERSON IN SIGHT · 0 DMG';
       setLastTagStatus(blockMsg);
       window.setTimeout(() => setLastTagStatus(null), 1200);
       return;
     }
 
     if (!isCloudMode || !user || !cloudRoom || cloudRoom.status !== 'playing') {
-      const isCrit = Boolean(occlusion?.isHeadshot);
+      const isCrit = gate.isCrit;
       const eff = computeEffectiveWeapon(hud.weaponId, loadout.attachments);
       const dmg = Math.max(10, Math.min(200, Math.round(eff.damage * (isCrit ? 1.5 : 1))));
       audioEngine.playHit(isCrit, false);
@@ -693,25 +869,17 @@ export default function ArenaCanvas() {
       return;
     }
 
-    const selfPlayer = cloudPlayers.find((p) => p.uid === user.uid);
-    if (selfPlayer && !selfPlayer.alive) return;
-
-    const opponents = cloudPlayers.filter((p) => {
-      if (p.uid === user.uid || !p.alive) return false;
-      if (cloudRoom.mode === 'teams' && selfPlayer) return p.team !== selfPlayer.team;
-      return true;
-    });
-    const target = opponents.find((o) => o.uid === selectedTargetUid) || opponents[0];
     if (!target) return;
 
     const eff = computeEffectiveWeapon(hud.weaponId, loadout.attachments);
-    const isCrit = Boolean(occlusion?.isHeadshot);
+    const isCrit = gate.isCrit;
     const dmg = Math.max(10, Math.min(200, Math.round(eff.damage * (isCrit ? 1.5 : 1))));
 
     setTagBusy(true);
     try {
       audioEngine.playShot(hud.weaponId);
       audioEngine.playHit(isCrit, false);
+      engineRef.current?.triggerPvpHitMarker(isCrit);
       await sendCloudPvpHit(cloudRoom.code, user, {
         attackerName: loadout.playerName,
         targetUid: target.uid,
@@ -735,7 +903,7 @@ export default function ArenaCanvas() {
       setLastTagStatus(
         willElim
           ? `ELIMINATED ${target.name}!`
-          : `HIT ${target.name} -${dmg}${isCrit ? ' HEADSHOT' : ''}`
+          : `HIT ${target.name} -${dmg}${isCrit ? ' HEADSHOT' : gate.mode === 'gps' ? ' · GPS' : ''}`
       );
       window.setTimeout(() => setLastTagStatus(null), 1600);
     } catch {
@@ -753,6 +921,8 @@ export default function ArenaCanvas() {
     detectorStatus,
     hud.cameraActive,
     selectedTargetUid,
+    selfGeo,
+    selfHeadingDeg,
     hud.weaponId,
     loadout.attachments,
     loadout.playerName,
@@ -811,12 +981,16 @@ export default function ArenaCanvas() {
         onRequestGyro={handleRequestGyro}
       />
 
-      {/* Real-World PvP Overlay (Countdown, Live Person & Object Cover Detection, Tag, Victory Podium) */}
+      {/* Real-World PvP Overlay (Light Wars AR Compass Radar, Live Person/Object Detection, Tag, Podium) */}
       {isPvpMode && (
         <PvpMatchOverlay
           cloudRoom={cloudRoom}
           cloudPlayers={cloudPlayers}
           selfUid={user?.uid || ''}
+          selfGeo={selfGeo}
+          selfHeadingDeg={selfHeadingDeg}
+          gpsStatus={gpsStatus}
+          onRequestGps={() => void handleRequestGps()}
           countdownLeft={cloudRoom?.status === 'countdown' ? countdownLeft : 0}
           occlusion={hud.cameraActive ? occlusion : null}
           detectorStatus={detectorStatus}
@@ -826,6 +1000,7 @@ export default function ArenaCanvas() {
           onFireTag={() => void handleFirePvpTag()}
           tagBusy={tagBusy}
           lastTagStatus={lastTagStatus}
+          lastIncomingHit={lastIncomingHit}
         />
       )}
     </div>

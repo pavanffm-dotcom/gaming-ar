@@ -7,6 +7,7 @@ import {
   determineMatchWinner,
   evaluatePersonOcclusion,
   isValidPasscode,
+  resolvePvpShotGate,
   sanitizePasscode,
   verifyRoomPasscode,
 } from './pvpRules';
@@ -146,4 +147,28 @@ test('determineMatchWinner picks last alive player or highest kills/score', () =
     { uid: 'b', name: 'Bravo', alive: true, kills: 3, score: 350, hp: 40 },
   ]);
   assert.equal(tieBreak?.uid, 'b');
+});
+
+test('resolvePvpShotGate supports camera AI lock, GPS beacon lock, and blocks behind cover', () => {
+  const person = { x: 0.35, y: 0.2, width: 0.3, height: 0.65, score: 0.9, label: 'person' };
+  const clear = evaluatePersonOcclusion({ detections: [person], wallCoverActive: false, aimX: 0.5, aimY: 0.28 });
+  const cameraLock = resolvePvpShotGate({ occlusion: clear, targetHasGps: false, targetRelBearingDeg: 45 });
+  assert.equal(cameraLock.allowed, true);
+  assert.equal(cameraLock.mode, 'camera');
+  assert.equal(cameraLock.isCrit, true);
+
+  const gpsLock = resolvePvpShotGate({ occlusion: null, targetHasGps: true, targetRelBearingDeg: -12 });
+  assert.equal(gpsLock.allowed, true);
+  assert.equal(gpsLock.mode, 'gps');
+  assert.equal(gpsLock.isCrit, false);
+
+  const offAxis = resolvePvpShotGate({ occlusion: null, targetHasGps: true, targetRelBearingDeg: 35 });
+  assert.equal(offAxis.allowed, false);
+  assert.equal(offAxis.mode, 'none');
+
+  const wallBlock = evaluatePersonOcclusion({ detections: [person], wallCoverActive: true });
+  const blocked = resolvePvpShotGate({ occlusion: wallBlock, targetHasGps: true, targetRelBearingDeg: 0 });
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.mode, 'blocked');
+  assert.equal(blocked.blockedBy, 'WALL');
 });
