@@ -20,6 +20,7 @@ import { formatMatchTimer, THERMAL_PROFILES, type ThermalProfileId } from '@/src
 import type { NetMessage, PeerPlayer } from '@/src/lib/netcode';
 import { WEAPON_CATALOG, WEAPON_ORDER, type BeamColorId, type WeaponId } from '@/src/lib/weapons';
 import FullscreenButton from '../ui/FullscreenButton';
+import ScopeOverlay from './ScopeOverlay';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
@@ -222,20 +223,27 @@ export default function HudOverlay({
       {/* ACTIVE MATCH HUD — Minimal Tactical White/Charcoal AR Layout */}
       {hud.state === 'playing' && (
         <>
-          {/* Center Dynamic Aim Crosshair / ADS Optic Dot */}
-          <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
+          {/* Realistic Per-Weapon ADS Optic / Scope Overlay */}
+          <ScopeOverlay
+            weaponId={hud.weaponId}
+            isAiming={hud.isAiming}
+            recoilBloom={hud.recoilBloom}
+            state={hud.state}
+            lockedTargetName={hud.lockedTargetName}
+          />
+
+          {/* Center Dynamic Aim Crosshair (hidden during ADS so only real optic reticle shows) + Hit Marker */}
+          <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-20">
             <div className="relative" style={{ width: reticleSize * 2, height: reticleSize * 2 }}>
-              <span
-                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-100 ${
-                  hud.lockedTargetName
-                    ? 'w-2 h-2 bg-red-400 shadow-[0_0_8px_rgba(248,113,113,0.95)]'
-                    : hud.isAiming
-                      ? 'w-1.5 h-1.5 bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.9)]'
-                      : 'w-1.5 h-1.5 bg-white shadow-[0_1px_4px_rgba(0,0,0,0.9)]'
-                }`}
-              />
               {!hud.isAiming && (
                 <>
+                  <span
+                    className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-100 ${
+                      hud.lockedTargetName
+                        ? 'w-2 h-2 bg-red-400 shadow-[0_0_8px_rgba(248,113,113,0.95)]'
+                        : 'w-1.5 h-1.5 bg-white shadow-[0_1px_4px_rgba(0,0,0,0.9)]'
+                    }`}
+                  />
                   <span
                     className="absolute left-1/2 -translate-x-1/2 w-[2px] h-2.5 bg-white/90 rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
                     style={{ top: `calc(50% - ${bloomOffset + 10}px)` }}

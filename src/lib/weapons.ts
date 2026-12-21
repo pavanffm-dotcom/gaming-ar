@@ -7,6 +7,19 @@ export type AttachmentId = 'overcharged_barrel' | 'cooling_vent' | 'extended_cap
 
 export type BeamColorId = 'cyan' | 'green' | 'crimson';
 
+export type WeaponOpticType = 'red_dot' | 'iron_dot' | 'holo' | 'sniper_8x' | 'thermal_3x';
+
+export interface WeaponOpticSpec {
+  type: WeaponOpticType;
+  label: string;
+  magnificationLabel: string;
+  adsFov: number;
+  videoZoom: number;
+  reticleColor: string;
+  hideGunInAds: boolean;
+  swayScale: number;
+}
+
 export interface WeaponSpec {
   id: WeaponId;
   name: string;
@@ -25,6 +38,7 @@ export interface WeaponSpec {
   boltLength: number;
   boltRadius: number;
   previewScale: number;
+  optic: WeaponOpticSpec;
 }
 
 export interface AttachmentSpec {
@@ -75,7 +89,7 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     id: 'smg',
     name: 'Striker SMG',
     shortName: 'SMG',
-    role: 'Ultra-fast burst',
+    role: 'Compact tactical CQB',
     damage: 20,
     fireRate: 11.2,
     magSize: 40,
@@ -89,12 +103,22 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     boltLength: 1.35,
     boltRadius: 0.032,
     previewScale: 1.18,
+    optic: {
+      type: 'red_dot',
+      label: 'Reflex Red Dot',
+      magnificationLabel: '1.35×',
+      adsFov: 52,
+      videoZoom: 1.35,
+      reticleColor: '#ff3b30',
+      hideGunInAds: true,
+      swayScale: 0.25,
+    },
   },
   pistol: {
     id: 'pistol',
     name: 'Pulse Pistol',
     shortName: 'Pistol',
-    role: 'Precision sidearm',
+    role: 'Tactical RMR sidearm',
     damage: 30,
     fireRate: 5.2,
     magSize: 16,
@@ -108,12 +132,22 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     boltLength: 1.55,
     boltRadius: 0.042,
     previewScale: 1.48,
+    optic: {
+      type: 'iron_dot',
+      label: 'RMR + Night Sights',
+      magnificationLabel: '1.2×',
+      adsFov: 56,
+      videoZoom: 1.2,
+      reticleColor: '#ff3b30',
+      hideGunInAds: true,
+      swayScale: 0.2,
+    },
   },
   rifle: {
     id: 'rifle',
     name: 'Viper Rifle',
     shortName: 'Rifle',
-    role: 'Balanced auto carbine',
+    role: 'M4/HK416 carbine',
     damage: 35,
     fireRate: 7.4,
     magSize: 28,
@@ -126,13 +160,23 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     splashRadius: 0,
     boltLength: 1.95,
     boltRadius: 0.04,
-    previewScale: 1.02,
+    previewScale: 1.0,
+    optic: {
+      type: 'holo',
+      label: '2× Holo Optic',
+      magnificationLabel: '2×',
+      adsFov: 40,
+      videoZoom: 2.0,
+      reticleColor: '#ff3b30',
+      hideGunInAds: true,
+      swayScale: 0.3,
+    },
   },
   sniper: {
     id: 'sniper',
     name: 'Rail Sniper',
-    shortName: 'Railgun',
-    role: 'Long-range piercer',
+    shortName: 'Sniper',
+    role: 'Long-range 8× marksman',
     damage: 50,
     fireRate: 2.1,
     magSize: 8,
@@ -145,13 +189,23 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     splashRadius: 0,
     boltLength: 2.8,
     boltRadius: 0.048,
-    previewScale: 0.88,
+    previewScale: 0.86,
+    optic: {
+      type: 'sniper_8x',
+      label: '8× Mil-Dot Scope',
+      magnificationLabel: '8×',
+      adsFov: 16,
+      videoZoom: 4.5,
+      reticleColor: '#111827',
+      hideGunInAds: true,
+      swayScale: 0.72,
+    },
   },
   plasma: {
     id: 'plasma',
     name: 'Nova Plasma',
     shortName: 'Plasma',
-    role: 'Heavy splash cannon',
+    role: 'Heavy tactical launcher',
     damage: 65,
     fireRate: 1.45,
     magSize: 6,
@@ -164,7 +218,17 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
     splashRadius: 4.0,
     boltLength: 0.78,
     boltRadius: 0.17,
-    previewScale: 0.98,
+    previewScale: 0.96,
+    optic: {
+      type: 'thermal_3x',
+      label: '3× Rangefinder',
+      magnificationLabel: '3×',
+      adsFov: 30,
+      videoZoom: 3.0,
+      reticleColor: '#f59e0b',
+      hideGunInAds: true,
+      swayScale: 0.42,
+    },
   },
 };
 

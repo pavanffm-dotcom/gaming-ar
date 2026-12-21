@@ -104,9 +104,14 @@ export default function GunsmithPage() {
             <ArrowLeft className="w-3.5 h-3.5" />
             Lobby
           </Link>
-          <span className="font-display text-sm sm:text-base font-extrabold uppercase tracking-wide truncate">
-            {effective.name}
-          </span>
+          <div className="flex items-baseline gap-2 min-w-0">
+            <span className="font-display text-sm sm:text-base font-extrabold uppercase tracking-wide truncate">
+              {effective.name}
+            </span>
+            <span className="hidden sm:inline font-mono text-[10px] font-bold tracking-wider uppercase text-amber-300/90 whitespace-nowrap shrink-0">
+              {effective.optic.magnificationLabel} · {effective.optic.label}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

@@ -9,6 +9,7 @@ import {
   computeRelativeAngleDeg,
   formatDistanceMeters,
   headingToCardinal,
+  isGpsBearingReliable,
   isTargetInForwardCone,
   isValidGeoPoint,
   projectBearingToRadarX,
@@ -22,7 +23,9 @@ interface PvpMatchOverlayProps {
   cloudPlayers: CloudPlayerDoc[];
   selfUid: string;
   selfGeo: GeoPoint | null;
+  selfGeoAccuracyM: number | null;
   selfHeadingDeg: number;
+  compassReliable: boolean;
   gpsStatus: 'idle' | 'active' | 'denied' | 'unavailable';
   onRequestGps: () => void;
   countdownLeft: number;
@@ -42,7 +45,9 @@ export default function PvpMatchOverlay({
   cloudPlayers,
   selfUid,
   selfGeo,
+  selfGeoAccuracyM,
   selfHeadingDeg,
+  compassReliable,
   gpsStatus,
   onRequestGps,
   countdownLeft,
@@ -177,53 +182,58 @@ export default function PvpMatchOverlay({
     );
   }
 
-  // Compute real-time phone-to-phone GPS bearings & distances for the Light Wars AR compass radar
+  // Compute real-time phone-to-phone distance & ONLY expose direction pings when GPS + true-north compass are reliable
   const radarPings = opponents
     .map((opp) => {
       if (!selfGeo || !isValidGeoPoint(opp.lat, opp.lng)) {
-        return { opp, hasGps: false, distLabel: '', relDeg: 0, radarX: 0.5, inCone: false };
+        return {
+          opp,
+          hasGps: false,
+          bearingReliable: false,
+          distM: 0,
+          distLabel: '',
+          relDeg: 0,
+          radarX: 0.5,
+          inCone: false,
+        };
       }
       const targetGeo = { lat: opp.lat as number, lng: opp.lng as number };
       const distM = computeDistanceMeters(selfGeo, targetGeo);
+      const bearingReliable =
+        compassReliable && isGpsBearingReliable(distM, selfGeoAccuracyM, opp.gpsAccuracyM);
       const bearing = computeBearingDeg(selfGeo, targetGeo);
       const relDeg = computeRelativeAngleDeg(bearing, selfHeadingDeg);
       return {
         opp,
         hasGps: true,
+        bearingReliable,
+        distM,
         distLabel: formatDistanceMeters(distM),
         relDeg,
         radarX: projectBearingToRadarX(relDeg, 65),
-        inCone: isTargetInForwardCone(relDeg, 22),
+        inCone: bearingReliable && isTargetInForwardCone(relDeg, 22),
       };
     });
 
   const activeTarget = opponents.find((o) => o.uid === selectedTargetUid) || opponents[0] || null;
-  const activePing = activeTarget ? radarPings.find((p) => p.opp.uid === activeTarget.uid) || null : null;
-  const shotGate = resolvePvpShotGate({
-    occlusion,
-    targetHasGps: Boolean(activePing?.hasGps),
-    targetRelBearingDeg: activePing?.relDeg ?? 180,
-  });
+  const shotGate = resolvePvpShotGate({ occlusion, cameraActive });
   const canHit = shotGate.allowed;
+  const hasNearbyUnreliable = radarPings.some((p) => p.hasGps && !p.bearingReliable);
   const statusLabel = shotGate.mode === 'blocked'
     ? `COVER: ${shotGate.blockedBy}`
     : shotGate.mode === 'camera'
       ? shotGate.isCrit
         ? 'HEADSHOT LOCK'
         : 'TARGET LOCK'
-      : shotGate.mode === 'gps'
-        ? `GPS LOCK · ${activePing?.distLabel || ''}`.trim()
-        : !cameraActive
-          ? gpsStatus === 'active'
-            ? 'GPS RADAR LIVE'
-            : 'PVP · REAL-WORLD'
-          : detectorStatus === 'loading'
-            ? 'AI LOADING...'
-            : detectorStatus === 'failed'
-              ? gpsStatus === 'active'
-                ? 'GPS RADAR LIVE'
-                : 'WALL COVER ONLY'
-              : 'SCANNING...';
+      : !cameraActive
+        ? 'CAMERA OFF · 0 DMG'
+        : detectorStatus === 'loading'
+          ? 'SCANNER LOADING...'
+          : detectorStatus === 'failed'
+            ? 'WALL COVER ONLY'
+            : hasNearbyUnreliable
+              ? 'NEARBY · VISUAL AIM'
+              : 'REAL-WORLD LOS';
 
   return (
     <>
@@ -234,11 +244,13 @@ export default function PvpMatchOverlay({
       >
         <div className="relative w-full h-7 rounded bg-black/55 border border-white/15 overflow-hidden">
           <div className="absolute inset-y-0 left-1/2 w-[1px] bg-white/30" />
-          <span className="absolute left-1/2 top-0.5 -translate-x-1/2 z-10 px-1 rounded bg-black/80 font-mono text-[8px] font-bold text-slate-200 tracking-wider">
-            {headingToCardinal(selfHeadingDeg)} {Math.round(((selfHeadingDeg % 360) + 360) % 360)}°
+          <span className="absolute left-1/2 top-0.5 -translate-x-1/2 z-10 px-1.5 rounded bg-[#090d12] font-mono text-[8px] font-bold text-slate-200 tracking-wider whitespace-nowrap">
+            {compassReliable
+              ? `${headingToCardinal(selfHeadingDeg)} ${Math.round(((selfHeadingDeg % 360) + 360) % 360)}°`
+              : 'COMPASS WAIT'}
           </span>
           {radarPings.map((ping) =>
-            ping.hasGps ? (
+            ping.bearingReliable ? (
               <div
                 key={ping.opp.uid}
                 className="absolute bottom-0.5 -translate-x-1/2 flex items-center gap-0.5 px-1 rounded text-[8px] font-mono font-bold uppercase whitespace-nowrap"
@@ -263,11 +275,9 @@ export default function PvpMatchOverlay({
                 ? shotGate.isCrit
                   ? 'bg-rose-500/90 border-rose-200 text-white'
                   : 'bg-emerald-500/90 border-emerald-200 text-slate-950'
-                : shotGate.mode === 'gps'
-                  ? 'bg-rose-500/90 border-amber-200 text-white'
-                  : shotGate.mode === 'blocked'
-                    ? 'bg-amber-500/90 border-amber-200 text-slate-950'
-                    : 'bg-black/65 border-white/20 text-slate-200'
+                : shotGate.mode === 'blocked'
+                  ? 'bg-amber-500/90 border-amber-200 text-slate-950'
+                  : 'bg-black/65 border-white/20 text-slate-200'
             }`}
           >
             {statusLabel}
@@ -286,50 +296,9 @@ export default function PvpMatchOverlay({
         </div>
       </div>
 
-      {/* Live Floating AR Opponent Beacons projected from friend's phone GPS + compass bearing */}
+      {/* Off-axis compass chevrons — strictly ONLY when outdoor GPS separation + true-north compass are reliable (never indoor wallhack tags) */}
       {radarPings
-        .filter((p) => p.hasGps && Math.abs(p.relDeg) <= 35)
-        .map((ping) => {
-          const xPct = Math.max(12, Math.min(88, 50 + (ping.relDeg / 35) * 40));
-          const locked = Math.abs(ping.relDeg) <= 18 && !occlusion?.blocked;
-          return (
-            <button
-              key={`beacon-${ping.opp.uid}`}
-              type="button"
-              onClick={() => onSelectTarget(ping.opp.uid)}
-              data-testid="pvp-ar-beacon"
-              className="fixed top-[42%] -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-0.5 pointer-events-auto cursor-pointer"
-              style={{ left: `${xPct}%` }}
-            >
-              <span
-                className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-extrabold uppercase whitespace-nowrap shadow ${
-                  locked
-                    ? 'bg-rose-600/92 text-white border border-rose-200'
-                    : 'bg-black/75 text-amber-200 border border-amber-400/70'
-                }`}
-              >
-                {ping.opp.name.slice(0, 8)} · {ping.distLabel}
-              </span>
-              <span
-                className={`w-3.5 h-3.5 rotate-45 border-2 ${
-                  locked
-                    ? 'border-rose-300 bg-rose-500/45 shadow-[0_0_12px_rgba(244,63,94,0.9)]'
-                    : 'border-amber-300 bg-amber-400/20'
-                }`}
-              />
-              <span className="w-12 h-1 rounded-full bg-black/70 overflow-hidden border border-white/25">
-                <span
-                  className="block h-full bg-rose-400"
-                  style={{ width: `${Math.max(0, Math.min(100, ping.opp.hp))}%` }}
-                />
-              </span>
-            </button>
-          );
-        })}
-
-      {/* Off-axis direction indicators showing which way to turn toward your friend's phone */}
-      {radarPings
-        .filter((p) => p.hasGps && !p.inCone)
+        .filter((p) => p.bearingReliable && !p.inCone)
         .slice(0, 2)
         .map((ping, idx) => {
           const isLeft = ping.relDeg < 0;
@@ -368,17 +337,15 @@ export default function PvpMatchOverlay({
         </div>
       ))}
 
-      {/* Live Person Detection Bounding Box */}
-      {occlusion?.targetBox && (
+      {/* Live Person Detection Bounding Box — opponent name is strictly anchored ONLY onto an exposed visible human */}
+      {occlusion?.targetBox && !occlusion.blocked && (
         <div
           className={`fixed z-20 pointer-events-none rounded-md border-2 transition-all duration-100 ${
-            occlusion.blocked
-              ? 'border-amber-400/90 bg-amber-400/10'
-              : occlusion.reason === 'clear'
-                ? occlusion.isHeadshot
-                  ? 'border-rose-500 bg-rose-500/10'
-                  : 'border-emerald-400 bg-emerald-400/10'
-                : 'border-cyan-300/80'
+            occlusion.reason === 'clear'
+              ? occlusion.isHeadshot
+                ? 'border-rose-500 bg-rose-500/10'
+                : 'border-emerald-400 bg-emerald-400/10'
+              : 'border-cyan-300/80'
           }`}
           style={{
             left: `${occlusion.targetBox.x * 100}%`,
@@ -389,22 +356,16 @@ export default function PvpMatchOverlay({
         >
           <span
             className={`absolute -top-5 left-0 px-1.5 py-0.5 rounded font-mono text-[9px] font-bold uppercase whitespace-nowrap ${
-              occlusion.blocked
-                ? 'bg-amber-400 text-slate-950'
-                : occlusion.reason === 'clear'
-                  ? occlusion.isHeadshot
-                    ? 'bg-rose-500 text-white'
-                    : 'bg-emerald-400 text-slate-950'
-                  : 'bg-cyan-400 text-slate-950'
+              occlusion.reason === 'clear'
+                ? occlusion.isHeadshot
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-emerald-400 text-slate-950'
+                : 'bg-cyan-400 text-slate-950'
             }`}
           >
-            {occlusion.blocked
-              ? `COVER: ${occlusion.blockedBy}`
-              : occlusion.reason === 'clear'
-                ? occlusion.isHeadshot
-                  ? 'HEADSHOT LOCK'
-                  : 'TARGET LOCK'
-                : 'AIM CENTER'}
+            {occlusion.reason === 'clear'
+              ? `${activeTarget ? `${activeTarget.name} · ` : ''}${occlusion.isHeadshot ? 'HEADSHOT' : 'LOCK'}`
+              : 'AIM CENTER'}
           </span>
         </div>
       )}
@@ -452,7 +413,11 @@ export default function PvpMatchOverlay({
                 >
                   <span>{opp.name}</span>
                   <span className="tabular-nums opacity-90">{opp.hp}HP</span>
-                  {ping?.hasGps && <span className="text-amber-200">{ping.distLabel}</span>}
+                  {ping?.hasGps && (
+                    <span className="text-amber-200">
+                      {ping.bearingReliable ? ping.distLabel : 'NEAR'}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -479,16 +444,14 @@ export default function PvpMatchOverlay({
             ) : canHit ? (
               <>
                 <Crosshair className="w-4 h-4" />
-                {shotGate.mode === 'camera' && shotGate.isCrit
+                {shotGate.isCrit
                   ? `Headshot ${activeTarget?.name || ''}`
-                  : shotGate.mode === 'gps'
-                    ? `GPS Fire ${activeTarget?.name || ''}`
-                    : `Fire at ${activeTarget?.name || ''}`}
+                  : `Fire at ${activeTarget?.name || ''}`}
               </>
             ) : (
               <>
                 <Crosshair className="w-4 h-4 opacity-60" />
-                Aim at {activeTarget?.name || 'Opponent'}
+                Target Not Visible
               </>
             )}
           </button>

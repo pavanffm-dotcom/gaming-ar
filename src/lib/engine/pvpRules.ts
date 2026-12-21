@@ -237,26 +237,31 @@ export function canDealPvpDamage(occlusion: PersonOcclusionResult | null): boole
 
 export interface PvpShotGateResult {
   allowed: boolean;
-  mode: 'camera' | 'gps' | 'blocked' | 'none';
+  mode: 'camera' | 'blocked' | 'none';
   isCrit: boolean;
   blockedBy: string | null;
 }
 
 /**
- * Light Wars AR dual-sensor hit gate:
- * 1. Real-world wall/object cover (chair, car, plant, door, close wall) ALWAYS blocks (0 DMG).
- * 2. Exposed human detected under crosshair -> camera AI lock (1.5x headshot on upper box).
- * 3. Server-tracked opponent phone GPS beacon aligned in forward crosshair cone (±18°)
- *    with no blocking cover -> GPS lock (real weapon damage even from far away or dim lighting).
+ * Strict real-world Army / Light Wars AR line-of-sight gate:
+ * 1. Real-world wall/object cover (wall, chair, car, plant, door, etc.) ALWAYS blocks (0 DMG).
+ * 2. Exposed human clearly detected under crosshair -> damage allowed (1.5x headshot on upper box).
+ * 3. GPS alone NEVER bypasses walls or grants damage when the person is not visibly exposed in frame.
  */
 export function resolvePvpShotGate(params: {
   occlusion: PersonOcclusionResult | null;
-  targetHasGps: boolean;
-  targetRelBearingDeg: number;
-  gpsLockHalfConeDeg?: number;
+  cameraActive?: boolean;
 }): PvpShotGateResult {
-  const { occlusion, targetHasGps, targetRelBearingDeg } = params;
-  const cone = Math.max(8, Math.min(35, params.gpsLockHalfConeDeg ?? 18));
+  const { occlusion, cameraActive = true } = params;
+
+  if (!cameraActive) {
+    return {
+      allowed: false,
+      mode: 'none',
+      isCrit: false,
+      blockedBy: null,
+    };
+  }
 
   if (occlusion?.blocked) {
     return {
@@ -272,15 +277,6 @@ export function resolvePvpShotGate(params: {
       allowed: true,
       mode: 'camera',
       isCrit: Boolean(occlusion?.isHeadshot),
-      blockedBy: null,
-    };
-  }
-
-  if (targetHasGps && Number.isFinite(targetRelBearingDeg) && Math.abs(targetRelBearingDeg) <= cone) {
-    return {
-      allowed: true,
-      mode: 'gps',
-      isCrit: false,
       blockedBy: null,
     };
   }

@@ -25,7 +25,7 @@ export default function GunPreviewCanvas({
   const blasterRef = useRef<BlasterModelResult | null>(null);
   const metalTexRef = useRef<THREE.CanvasTexture | null>(null);
   const renderOnceRef = useRef<(() => void) | null>(null);
-  const yawRef = useRef(-1.12);
+  const yawRef = useRef(-1.26);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -56,7 +56,7 @@ export default function GunPreviewCanvas({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.35;
+    renderer.toneMappingExposure = 1.28;
     renderer.setPixelRatio(isSw ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
@@ -67,14 +67,17 @@ export default function GunPreviewCanvas({
     scene.environment = envTex;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight('#dbeafe', '#0f172a', 1.3);
+    const hemi = new THREE.HemisphereLight('#f1f5f9', '#334155', 1.6);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight('#fff7ed', 2.8);
-    key.position.set(3.2, 4.2, 4.5);
+    const key = new THREE.DirectionalLight('#fff8ed', 2.8);
+    key.position.set(3.5, 4.4, 4.8);
     scene.add(key);
-    const rim = new THREE.DirectionalLight('#38bdf8', 2.0);
-    rim.position.set(-4.5, 2.2, -3.5);
+    const rim = new THREE.DirectionalLight('#bae6fd', 2.1);
+    rim.position.set(-4.8, 2.0, -3.2);
     scene.add(rim);
+    const fill = new THREE.DirectionalLight('#cbd5e1', 1.45);
+    fill.position.set(-1.5, 0.4, 5.2);
+    scene.add(fill);
 
     // Subtle armory turntable rings
     const ringGeo = new THREE.RingGeometry(0.62, 0.65, 64);

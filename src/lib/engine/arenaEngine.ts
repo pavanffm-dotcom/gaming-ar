@@ -8,6 +8,7 @@ import {
   BEAM_COLORS,
   computeEffectiveWeapon,
   type LoadoutConfig,
+  WEAPON_CATALOG,
   type WeaponId,
   WEAPON_ORDER,
 } from '../weapons';
@@ -1610,9 +1611,10 @@ export class ArenaEngine {
       this.yaw = Math.sin(this.swayTime * 0.25) * 0.14;
     }
 
-    // Update blaster sway, ADS sight-centering, FOV zoom, recoil, and muzzle flash
+    // Update blaster sway, ADS sight-centering, per-weapon optic FOV zoom, recoil, and muzzle flash
+    const optic = WEAPON_CATALOG[this.activeWeaponId]?.optic ?? WEAPON_CATALOG.rifle.optic;
     this.adsBlend = THREE.MathUtils.damp(this.adsBlend, this.isAiming && this.gameState === 'playing' ? 1 : 0, 12, dt);
-    const targetFov = THREE.MathUtils.lerp(68, 46, this.adsBlend);
+    const targetFov = THREE.MathUtils.lerp(68, optic.adsFov, this.adsBlend);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
@@ -1620,13 +1622,19 @@ export class ArenaEngine {
 
     this.recoilAmount = THREE.MathUtils.damp(this.recoilAmount, 0, this.isAiming ? 16 : 12, dt);
     this.swayTime += dt;
-    const swayAmp = THREE.MathUtils.lerp(1, 0.28, this.adsBlend);
+    const swayAmp = THREE.MathUtils.lerp(1, optic.swayScale, this.adsBlend);
     const bobX = Math.sin(this.swayTime * 1.7) * 0.008 * swayAmp;
     const bobY = Math.cos(this.swayTime * 3.4) * 0.006 * swayAmp;
-    const adsX = THREE.MathUtils.lerp(this.blasterBaseX, 0.02, this.adsBlend);
-    const adsY = THREE.MathUtils.lerp(this.blasterBaseY, -0.255, this.adsBlend);
-    const adsZ = THREE.MathUtils.lerp(this.blasterBaseZ, -0.46, this.adsBlend);
+    const adsX = THREE.MathUtils.lerp(this.blasterBaseX, 0.0, this.adsBlend);
+    const adsY = THREE.MathUtils.lerp(this.blasterBaseY, -0.24, this.adsBlend);
+    const adsZ = THREE.MathUtils.lerp(this.blasterBaseZ, -0.44, this.adsBlend);
 
+    this.blasterMount.visible = !(
+      this.isAiming &&
+      this.gameState === 'playing' &&
+      optic.hideGunInAds &&
+      this.adsBlend > 0.45
+    );
     this.blasterMount.position.set(
       adsX + bobX,
       adsY + bobY,

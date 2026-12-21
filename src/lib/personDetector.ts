@@ -54,7 +54,8 @@ export async function preloadPersonDetector(): Promise<boolean> {
 
 export async function detectPersonInVideoFrame(
   video: HTMLVideoElement,
-  sampleCanvas: HTMLCanvasElement
+  sampleCanvas: HTMLCanvasElement,
+  zoom = 1
 ): Promise<NormalizedBox[]> {
   if (!loadedModel) return [];
   if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
@@ -67,7 +68,18 @@ export async function detectPersonInVideoFrame(
   if (!ctx) return [];
 
   try {
-    ctx.drawImage(video, 0, 0, w, h);
+    const safeZoom = Math.max(1, Math.min(5, Number.isFinite(zoom) ? zoom : 1));
+    if (safeZoom > 1.05) {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const sw = vw / safeZoom;
+      const sh = vh / safeZoom;
+      const sx = (vw - sw) / 2;
+      const sy = (vh - sh) / 2;
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
+    } else {
+      ctx.drawImage(video, 0, 0, w, h);
+    }
     const predictions = await loadedModel.detect(sampleCanvas, 12, 0.3);
     return predictions.map((p) => {
       const [x, y, bw, bh] = p.bbox;

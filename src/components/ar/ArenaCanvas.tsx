@@ -39,11 +39,13 @@ import {
   type PersonOcclusionResult,
 } from '@/src/lib/engine/pvpRules';
 import {
-  computeBearingDeg,
-  computeRelativeAngleDeg,
   isValidGeoPoint,
+  normalizeCompassHeadingDeg,
+  smoothGeoPoint,
+  smoothHeadingDeg,
   type GeoPoint,
 } from '@/src/lib/engine/geoRadar';
+import { readScreenOrientationDeg } from '@/src/lib/engine/orientationMath';
 import {
   getOrCreatePlayerId,
   loadRoomSession,
@@ -63,6 +65,7 @@ import {
   computeEffectiveWeapon,
   loadLoadout,
   saveLoadout,
+  WEAPON_CATALOG,
   type LoadoutConfig,
   type WeaponId,
 } from '@/src/lib/weapons';
@@ -144,7 +147,9 @@ export default function ArenaCanvas() {
   const [lastTagStatus, setLastTagStatus] = useState<string | null>(null);
   const [detectorStatus, setDetectorStatus] = useState<DetectorStatus>('idle');
   const [selfGeo, setSelfGeo] = useState<GeoPoint | null>(null);
+  const [selfGeoAccuracyM, setSelfGeoAccuracyM] = useState<number | null>(null);
   const [selfHeadingDeg, setSelfHeadingDeg] = useState(0);
+  const [compassReliable, setCompassReliable] = useState(false);
   const [gpsStatus, setGpsStatus] = useState<'idle' | 'active' | 'denied' | 'unavailable'>('idle');
   const [lastIncomingHit, setLastIncomingHit] = useState<string | null>(null);
   const [isPvpMode, setIsPvpMode] = useState(() => {
@@ -158,11 +163,22 @@ export default function ArenaCanvas() {
   const lastGeoSyncMsRef = useRef(0);
   const matchBootMsRef = useRef(0);
   const headingRef = useRef(0);
+  const hasHeadingRef = useRef(false);
+  const sawAbsoluteCompassRef = useRef(false);
+  const selfGeoRef = useRef<GeoPoint | null>(null);
   const autoStartedCloudRef = useRef(false);
   const wallCoverRef = useRef(false);
+  const videoZoomRef = useRef(1);
+  const activeVideoZoom =
+    hud.isAiming && hud.state === 'playing'
+      ? (WEAPON_CATALOG[hud.weaponId]?.optic.videoZoom ?? 1)
+      : 1;
   useEffect(() => {
     wallCoverRef.current = hud.inCover;
   }, [hud.inCover]);
+  useEffect(() => {
+    videoZoomRef.current = activeVideoZoom;
+  }, [activeVideoZoom]);
   const lastCloudSyncRef = useRef<{ ts: number; weapon: string }>({
     ts: 0,
     weapon: '',
@@ -553,36 +569,56 @@ export default function ArenaCanvas() {
     }
   }, [isCloudMode, cloudRoom, cloudPlayers]);
 
-  // Live phone-to-phone compass heading for Light Wars AR opponent radar
+  // True-north screen-orientation-aware compass heading (ignores non-absolute relative alpha so arrows never drift randomly)
   useEffect(() => {
     if (!isPvpMode || typeof window === 'undefined') return;
     let lastEmit = 0;
-    const handleOri = (e: DeviceOrientationEvent) => {
+
+    const applyOrientation = (e: DeviceOrientationEvent, forceAbsolute: boolean) => {
       const webkitHeading = (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
-      let nextHeading: number | null = null;
-      if (typeof webkitHeading === 'number' && Number.isFinite(webkitHeading)) {
-        nextHeading = webkitHeading;
-      } else if (typeof e.alpha === 'number' && Number.isFinite(e.alpha)) {
-        nextHeading = (360 - e.alpha) % 360;
+      const isAbsolute = forceAbsolute || Boolean(e.absolute);
+      if (isAbsolute || typeof webkitHeading === 'number') {
+        sawAbsoluteCompassRef.current = true;
       }
-      if (nextHeading === null) return;
-      const normalized = ((nextHeading % 360) + 360) % 360;
-      headingRef.current = normalized;
+      // Never let a non-absolute relative alpha overwrite a true-north reading
+      if (!isAbsolute && typeof webkitHeading !== 'number') {
+        return;
+      }
+      const raw = normalizeCompassHeadingDeg({
+        alpha: e.alpha,
+        webkitCompassHeading: webkitHeading,
+        isAbsolute,
+        screenAngleDeg: readScreenOrientationDeg(),
+      });
+      if (raw === null) return;
+      const smoothed = hasHeadingRef.current ? smoothHeadingDeg(headingRef.current, raw, 0.28) : raw;
+      hasHeadingRef.current = true;
+      headingRef.current = smoothed;
       const now = Date.now();
       if (now - lastEmit >= 120) {
         lastEmit = now;
-        setSelfHeadingDeg(Math.round(normalized));
+        setCompassReliable(true);
+        setSelfHeadingDeg(Math.round(smoothed));
       }
     };
-    window.addEventListener('deviceorientationabsolute', handleOri as EventListener, true);
-    window.addEventListener('deviceorientation', handleOri, true);
+
+    const handleAbsolute = (e: DeviceOrientationEvent) => applyOrientation(e, true);
+    const handleRegular = (e: DeviceOrientationEvent) => {
+      if (sawAbsoluteCompassRef.current && typeof (e as unknown as { webkitCompassHeading?: number }).webkitCompassHeading !== 'number') {
+        return;
+      }
+      applyOrientation(e, false);
+    };
+
+    window.addEventListener('deviceorientationabsolute', handleAbsolute as EventListener, true);
+    window.addEventListener('deviceorientation', handleRegular as EventListener, true);
     return () => {
-      window.removeEventListener('deviceorientationabsolute', handleOri as EventListener, true);
-      window.removeEventListener('deviceorientation', handleOri, true);
+      window.removeEventListener('deviceorientationabsolute', handleAbsolute as EventListener, true);
+      window.removeEventListener('deviceorientation', handleRegular as EventListener, true);
     };
   }, [isPvpMode]);
 
-  // Live throttled GPS broadcast into Firestore so opponents see real direction & distance in meters
+  // Live throttled + smoothed GPS broadcast with accuracy filtering so noisy indoor fixes never fake positions
   useEffect(() => {
     if (!isCloudMode || !authReady || !user || !roomCode || roomCode === 'SOLO') return;
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -592,18 +628,25 @@ export default function ArenaCanvas() {
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const { latitude, longitude } = pos.coords;
+        const { latitude, longitude, accuracy } = pos.coords;
         if (!isValidGeoPoint(latitude, longitude)) return;
-        setSelfGeo({ lat: latitude, lng: longitude });
+        const cleanAcc = Number.isFinite(accuracy) && accuracy > 0 ? Math.min(500, Math.round(accuracy)) : 50;
+        // Reject wildly inaccurate fixes (> 60m) once we already have a location
+        if (cleanAcc > 60 && selfGeoRef.current) return;
+        const smoothed = smoothGeoPoint(selfGeoRef.current, { lat: latitude, lng: longitude }, cleanAcc <= 10 ? 0.5 : 0.25);
+        selfGeoRef.current = smoothed;
+        setSelfGeo(smoothed);
+        setSelfGeoAccuracyM(cleanAcc);
         setGpsStatus('active');
         const now = Date.now();
         if (now - lastGeoSyncMsRef.current >= 2200) {
           lastGeoSyncMsRef.current = now;
           updateCloudPlayer(roomCode, user.uid, {
-            lat: latitude,
-            lng: longitude,
+            lat: smoothed.lat,
+            lng: smoothed.lng,
             headingDeg: headingRef.current,
             locationTs: now,
+            gpsAccuracyM: cleanAcc,
           }).catch(() => {});
         }
       },
@@ -612,7 +655,7 @@ export default function ArenaCanvas() {
           setGpsStatus('denied');
         }
       },
-      { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 }
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
     );
 
     return () => {
@@ -639,17 +682,22 @@ export default function ArenaCanvas() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const { latitude, longitude } = pos.coords;
+        const { latitude, longitude, accuracy } = pos.coords;
         if (!isValidGeoPoint(latitude, longitude)) return;
-        setSelfGeo({ lat: latitude, lng: longitude });
+        const cleanAcc = Number.isFinite(accuracy) && accuracy > 0 ? Math.min(500, Math.round(accuracy)) : 50;
+        const smoothed = smoothGeoPoint(selfGeoRef.current, { lat: latitude, lng: longitude }, 0.6);
+        selfGeoRef.current = smoothed;
+        setSelfGeo(smoothed);
+        setSelfGeoAccuracyM(cleanAcc);
         setGpsStatus('active');
         if (isCloudMode && user && roomCode && roomCode !== 'SOLO') {
           lastGeoSyncMsRef.current = Date.now();
           updateCloudPlayer(roomCode, user.uid, {
-            lat: latitude,
-            lng: longitude,
+            lat: smoothed.lat,
+            lng: smoothed.lng,
             headingDeg: headingRef.current,
             locationTs: Date.now(),
+            gpsAccuracyM: cleanAcc,
           }).catch(() => {});
         }
       },
@@ -689,7 +737,7 @@ export default function ArenaCanvas() {
         if (!video) return;
         inFlight = true;
         try {
-          const boxes = await detectPersonInVideoFrame(video, sampleCanvas);
+          const boxes = await detectPersonInVideoFrame(video, sampleCanvas, videoZoomRef.current);
           if (!active) return;
           setOcclusion(
             evaluatePersonOcclusion({
@@ -827,33 +875,24 @@ export default function ArenaCanvas() {
         })
       : [];
     const target = opponents.find((o) => o.uid === selectedTargetUid) || opponents[0] || null;
-    const targetHasGps = Boolean(selfGeo && target && isValidGeoPoint(target.lat, target.lng));
-    const targetRelBearingDeg =
-      targetHasGps && selfGeo && target
-        ? computeRelativeAngleDeg(
-            computeBearingDeg(selfGeo, { lat: target.lat as number, lng: target.lng as number }),
-            selfHeadingDeg
-          )
-        : 180;
 
-    // Dual-sensor Light Wars AR hit gate: camera AI lock OR server-tracked GPS beacon lock, blocked behind real cover
+    // Strict real-world Army / Light Wars AR physics:
+    // ZERO damage through walls, doors, chairs, cars, trees, or empty air.
+    // Damage applies ONLY when an exposed real person is clearly locked in the rear camera crosshair.
     const gate = resolvePvpShotGate({
       occlusion: hud.cameraActive ? occlusion : null,
-      targetHasGps,
-      targetRelBearingDeg,
+      cameraActive: hud.cameraActive,
     });
 
     if (!gate.allowed) {
       const blockMsg =
         gate.mode === 'blocked'
           ? `BLOCKED BY ${gate.blockedBy || 'COVER'} · 0 DMG`
-          : detectorStatus === 'loading' && !targetHasGps
-            ? 'AI LOADING · ENABLE GPS'
-            : !hud.cameraActive && !targetHasGps
-              ? 'TURN ON CAMERA OR GPS'
-              : targetHasGps
-                ? 'AIM AT OPPONENT BEACON'
-                : 'NO PERSON IN SIGHT · 0 DMG';
+          : !hud.cameraActive
+            ? 'TURN ON REAR CAMERA · 0 DMG'
+            : detectorStatus === 'loading'
+              ? 'SCANNER LOADING · 0 DMG'
+              : 'TARGET HIDDEN / NOT IN SIGHT · 0 DMG';
       setLastTagStatus(blockMsg);
       window.setTimeout(() => setLastTagStatus(null), 1200);
       return;
@@ -901,9 +940,7 @@ export default function ArenaCanvas() {
         });
       }
       setLastTagStatus(
-        willElim
-          ? `ELIMINATED ${target.name}!`
-          : `HIT ${target.name} -${dmg}${isCrit ? ' HEADSHOT' : gate.mode === 'gps' ? ' · GPS' : ''}`
+        willElim ? `ELIMINATED ${target.name}!` : `HIT ${target.name} -${dmg}${isCrit ? ' HEADSHOT' : ''}`
       );
       window.setTimeout(() => setLastTagStatus(null), 1600);
     } catch {
@@ -921,8 +958,6 @@ export default function ArenaCanvas() {
     detectorStatus,
     hud.cameraActive,
     selectedTargetUid,
-    selfGeo,
-    selfHeadingDeg,
     hud.weaponId,
     loadout.attachments,
     loadout.playerName,
@@ -930,13 +965,16 @@ export default function ArenaCanvas() {
 
   return (
     <div className="fixed inset-0 w-full h-full overflow-hidden bg-[#090d12]">
-      {/* Rear Camera Feed Layer (behind transparent WebGL canvas) */}
+      {/* Rear Camera Feed Layer (behind transparent WebGL canvas, zooms optically with ADS scope) */}
       <video
         ref={videoRef}
         playsInline
         muted
         autoPlay
-        className={`fixed inset-0 w-full h-full object-cover z-0 transition-opacity duration-200 ${
+        style={{
+          transform: activeVideoZoom > 1.01 ? `scale(${activeVideoZoom})` : 'scale(1)',
+        }}
+        className={`fixed inset-0 w-full h-full object-cover origin-center z-0 transition-[opacity,transform] duration-150 ease-out ${
           hud.cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       />
@@ -988,7 +1026,9 @@ export default function ArenaCanvas() {
           cloudPlayers={cloudPlayers}
           selfUid={user?.uid || ''}
           selfGeo={selfGeo}
+          selfGeoAccuracyM={selfGeoAccuracyM}
           selfHeadingDeg={selfHeadingDeg}
+          compassReliable={compassReliable}
           gpsStatus={gpsStatus}
           onRequestGps={() => void handleRequestGps()}
           countdownLeft={cloudRoom?.status === 'countdown' ? countdownLeft : 0}

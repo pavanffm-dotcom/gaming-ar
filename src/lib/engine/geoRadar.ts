@@ -89,3 +89,68 @@ export function formatDistanceMeters(meters: number): string {
   if (meters < 1000) return `${Math.max(1, Math.round(meters))}m`;
   return `${(Math.round(meters / 100) / 10).toFixed(1)}km`;
 }
+
+/**
+ * Convert raw browser orientation readings into a true-north compass heading [0, 360)
+ * compensated for screen rotation (portrait vs landscape-left/right).
+ * Returns null if only a non-absolute relative alpha is available so the radar never points randomly.
+ */
+export function normalizeCompassHeadingDeg(params: {
+  alpha: number | null | undefined;
+  webkitCompassHeading?: number | null;
+  isAbsolute: boolean;
+  screenAngleDeg: number;
+}): number | null {
+  const screenOffset = ((params.screenAngleDeg % 360) + 360) % 360;
+  if (typeof params.webkitCompassHeading === 'number' && Number.isFinite(params.webkitCompassHeading)) {
+    return ((params.webkitCompassHeading + screenOffset) % 360 + 360) % 360;
+  }
+  if (!params.isAbsolute) return null;
+  if (typeof params.alpha !== 'number' || !Number.isFinite(params.alpha)) return null;
+  // Absolute alpha increases counter-clockwise around Z; compass heading increases clockwise from North.
+  const baseHeading = (360 - params.alpha) % 360;
+  return ((baseHeading + screenOffset) % 360 + 360) % 360;
+}
+
+/**
+ * Shortest-arc circular exponential smoothing so compass headings never snap across 359° <-> 0°.
+ */
+export function smoothHeadingDeg(prevDeg: number, nextDeg: number, weight = 0.25): number {
+  const w = Math.max(0.05, Math.min(1, weight));
+  const delta = computeRelativeAngleDeg(nextDeg, prevDeg);
+  return ((prevDeg + delta * w) % 360 + 360) % 360;
+}
+
+/**
+ * Exponential low-pass smoothing for GPS coordinates to reduce frame-to-frame drift jitter.
+ */
+export function smoothGeoPoint(prev: GeoPoint | null, next: GeoPoint, weight = 0.35): GeoPoint {
+  if (!prev) return next;
+  const w = Math.max(0.05, Math.min(1, weight));
+  return {
+    lat: prev.lat + (next.lat - prev.lat) * w,
+    lng: prev.lng + (next.lng - prev.lng) * w,
+  };
+}
+
+/**
+ * Physically validate whether a GPS bearing arrow is trustworthy.
+ * When two players stand indoors or 2-8m apart with ±10m GPS accuracy, bearing is random noise
+ * and must NOT be projected as a fake floating label on screen.
+ */
+export function isGpsBearingReliable(
+  distMeters: number,
+  selfAccuracyM?: number | null,
+  targetAccuracyM?: number | null
+): boolean {
+  if (!Number.isFinite(distMeters) || distMeters < 0) return false;
+  const selfAcc = typeof selfAccuracyM === 'number' && Number.isFinite(selfAccuracyM) && selfAccuracyM > 0
+    ? selfAccuracyM
+    : 12;
+  const targetAcc = typeof targetAccuracyM === 'number' && Number.isFinite(targetAccuracyM) && targetAccuracyM > 0
+    ? targetAccuracyM
+    : 12;
+  if (selfAcc > 35 || targetAcc > 35) return false;
+  const minTrustDist = Math.max(10, (selfAcc + targetAcc) * 0.9);
+  return distMeters >= minTrustDist;
+}

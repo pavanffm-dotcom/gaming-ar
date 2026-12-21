@@ -94,7 +94,7 @@ service cloud.firestore {
 
     function isValidPlayer(data) {
       return data.keys().hasAll(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'isHost', 'joinedAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'isHost', 'joinedAt', 'updatedAt', 'lat', 'lng', 'headingDeg', 'locationTs'])
+        && data.keys().hasOnly(['uid', 'name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'isHost', 'joinedAt', 'updatedAt', 'lat', 'lng', 'headingDeg', 'locationTs', 'gpsAccuracyM'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 20
         && isValidAvatarId(data.avatarId)
@@ -116,6 +116,7 @@ service cloud.firestore {
         && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && (!('headingDeg' in data) || (data.headingDeg is number && data.headingDeg >= 0 && data.headingDeg <= 360))
         && (!('locationTs' in data) || (data.locationTs is number && data.locationTs >= 0))
+        && (!('gpsAccuracyM' in data) || (data.gpsAccuracyM is number && data.gpsAccuracyM >= 0 && data.gpsAccuracyM <= 500))
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -291,7 +292,7 @@ service cloud.firestore {
           && incoming().isHost == existing().isHost
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'lat', 'lng', 'headingDeg', 'locationTs', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarId', 'photoUrl', 'slotIndex', 'team', 'weapon', 'beamHex', 'score', 'hp', 'kills', 'alive', 'eliminatedByUid', 'eliminatedByName', 'ready', 'lat', 'lng', 'headingDeg', 'locationTs', 'gpsAccuracyM', 'updatedAt']);
 
         allow delete: if isVerifiedUser()
           && isValidRoomCode(roomCode)

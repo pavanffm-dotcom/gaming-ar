@@ -71,6 +71,7 @@ export interface CloudPlayerDoc {
   lng?: number;
   headingDeg?: number;
   locationTs?: number;
+  gpsAccuracyM?: number;
   joinedAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -452,6 +453,7 @@ export async function updateCloudPlayer(
       | 'lng'
       | 'headingDeg'
       | 'locationTs'
+      | 'gpsAccuracyM'
     >
   >
 ): Promise<void> {
@@ -485,6 +487,9 @@ export async function updateCloudPlayer(
   }
   if (typeof patch.locationTs === 'number' && Number.isFinite(patch.locationTs) && patch.locationTs >= 0) {
     payload.locationTs = Math.floor(patch.locationTs);
+  }
+  if (typeof patch.gpsAccuracyM === 'number' && Number.isFinite(patch.gpsAccuracyM) && patch.gpsAccuracyM >= 0) {
+    payload.gpsAccuracyM = Math.min(500, Math.round(patch.gpsAccuracyM));
   }
 
   const path = `rooms/${clean}/players/${uid}`;
