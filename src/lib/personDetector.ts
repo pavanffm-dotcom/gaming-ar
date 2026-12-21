@@ -10,14 +10,28 @@ type CocoModel = {
   ) => Promise<Array<{ bbox: [number, number, number, number]; class: string; score: number }>>;
 };
 
+export type DetectorStatus = 'idle' | 'loading' | 'ready' | 'failed';
+
 let modelPromise: Promise<CocoModel | null> | null = null;
 let loadedModel: CocoModel | null = null;
 let loadFailed = false;
+let detectorStatus: DetectorStatus = 'idle';
+
+export function getPersonDetectorStatus(): DetectorStatus {
+  return detectorStatus;
+}
 
 export async function preloadPersonDetector(): Promise<boolean> {
-  if (loadedModel) return true;
-  if (loadFailed) return false;
+  if (loadedModel) {
+    detectorStatus = 'ready';
+    return true;
+  }
+  if (loadFailed) {
+    detectorStatus = 'failed';
+    return false;
+  }
   if (!modelPromise) {
+    detectorStatus = 'loading';
     modelPromise = (async () => {
       try {
         const tf = await import('@tensorflow/tfjs');
@@ -25,9 +39,11 @@ export async function preloadPersonDetector(): Promise<boolean> {
         const coco = await import('@tensorflow-models/coco-ssd');
         const model = await coco.load({ base: 'lite_mobilenet_v2' });
         loadedModel = model as CocoModel;
+        detectorStatus = 'ready';
         return loadedModel;
       } catch {
         loadFailed = true;
+        detectorStatus = 'failed';
         return null;
       }
     })();
@@ -52,7 +68,7 @@ export async function detectPersonInVideoFrame(
 
   try {
     ctx.drawImage(video, 0, 0, w, h);
-    const predictions = await loadedModel.detect(sampleCanvas, 8, 0.35);
+    const predictions = await loadedModel.detect(sampleCanvas, 12, 0.3);
     return predictions.map((p) => {
       const [x, y, bw, bh] = p.bbox;
       return {

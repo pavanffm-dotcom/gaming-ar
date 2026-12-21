@@ -30,6 +30,7 @@ interface HudOverlayProps {
   beamColor: BeamColorId;
   muted: boolean;
   autoWallCover: boolean;
+  isPvpMode?: boolean;
   onToggleAutoWallCover: () => void;
   onToggleMute: () => void;
   onStart: () => void;
@@ -58,6 +59,7 @@ export default function HudOverlay({
   tagFeed,
   muted,
   autoWallCover,
+  isPvpMode = false,
   onToggleAutoWallCover,
   onToggleMute,
   onStart,
@@ -605,9 +607,13 @@ export default function HudOverlay({
               Ready to Deploy
             </h1>
             <p className="mt-2 text-xs sm:text-sm text-slate-300 leading-relaxed">
-              {hud.cameraActive
-                ? 'Walls and real-world cover block enemy fire automatically. Hold AIM to zoom and use grenades to clear bots.'
-                : 'Arena Sim mode active with zero camera heat. Use solid cover walls to block robot shots.'}
+              {isPvpMode
+                ? hud.cameraActive
+                  ? 'Real-world PvP AR active. Aim directly at an exposed player — walls and objects block all damage.'
+                  : 'Real-world PvP requires your rear camera to detect players and real cover objects.'
+                : hud.cameraActive
+                  ? 'Walls and real-world cover block enemy fire automatically. Hold AIM to zoom and use grenades to clear bots.'
+                  : 'Arena Sim mode active with zero camera heat. Use solid cover walls to block robot shots.'}
             </p>
 
             <div className="mt-5 grid grid-cols-2 gap-2">
@@ -666,7 +672,9 @@ export default function HudOverlay({
                 Match Paused
               </h2>
               <p className="mt-1 text-xs font-mono text-slate-300">
-                Wave {hud.wave} · Score {hud.score} · Room {roomCode}
+                {isPvpMode
+                  ? `Real-World PvP · Score ${hud.score} · Room ${roomCode}`
+                  : `Wave ${hud.wave} · Score ${hud.score} · Room ${roomCode}`}
                 {peers.length > 1 ? ` · ${peers.length} paired` : ''}
               </p>
             </div>

@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { Crosshair, Eye, ShieldAlert, Skull, Trophy, Users } from 'lucide-react';
 import type { CloudPlayerDoc, CloudRoomDoc } from '@/src/lib/cloudRooms';
-import type { PersonOcclusionResult } from '@/src/lib/engine/pvpRules';
+import { canDealPvpDamage, type PersonOcclusionResult } from '@/src/lib/engine/pvpRules';
+import type { DetectorStatus } from '@/src/lib/personDetector';
 
 interface PvpMatchOverlayProps {
   cloudRoom: CloudRoomDoc | null;
@@ -11,6 +12,8 @@ interface PvpMatchOverlayProps {
   selfUid: string;
   countdownLeft: number;
   occlusion: PersonOcclusionResult | null;
+  detectorStatus: DetectorStatus;
+  cameraActive: boolean;
   selectedTargetUid: string;
   onSelectTarget: (uid: string) => void;
   onFireTag: () => void;
@@ -24,18 +27,18 @@ export default function PvpMatchOverlay({
   selfUid,
   countdownLeft,
   occlusion,
+  detectorStatus,
+  cameraActive,
   selectedTargetUid,
   onSelectTarget,
   onFireTag,
   tagBusy,
   lastTagStatus,
 }: PvpMatchOverlayProps) {
-  if (!cloudRoom) return null;
-
   const selfPlayer = cloudPlayers.find((p) => p.uid === selfUid) || null;
   const opponents = cloudPlayers.filter((p) => {
     if (p.uid === selfUid || !p.alive) return false;
-    if (cloudRoom.mode === 'teams' && selfPlayer) {
+    if (cloudRoom?.mode === 'teams' && selfPlayer) {
       return p.team !== selfPlayer.team;
     }
     return true;
@@ -48,7 +51,7 @@ export default function PvpMatchOverlay({
   });
 
   // Synchronized 10s hide countdown
-  if (cloudRoom.status === 'countdown' && countdownLeft > 0) {
+  if (cloudRoom?.status === 'countdown' && countdownLeft > 0) {
     return (
       <div
         data-testid="pvp-countdown-overlay"
@@ -68,7 +71,7 @@ export default function PvpMatchOverlay({
   }
 
   // Victory / Match Complete podium
-  if (cloudRoom.status === 'finished') {
+  if (cloudRoom?.status === 'finished') {
     const isWinner = cloudRoom.winnerUid === selfUid;
     return (
       <div
@@ -153,16 +156,51 @@ export default function PvpMatchOverlay({
     );
   }
 
+  const canHit = canDealPvpDamage(occlusion);
+  const statusLabel = !cameraActive
+    ? 'PVP · CAMERA OFF'
+    : detectorStatus === 'loading'
+      ? 'AI LOADING...'
+      : detectorStatus === 'failed'
+        ? 'WALL COVER ONLY'
+        : occlusion?.blocked
+          ? `COVER: ${occlusion.blockedBy}`
+          : occlusion?.reason === 'clear'
+            ? occlusion.isHeadshot
+              ? 'HEADSHOT LOCK'
+              : 'TARGET LOCK'
+            : 'SCANNING...';
+
   return (
     <>
-      {/* Live Person / Cover Detection Bounding Box */}
+      {/* Live Real-World Cover Object Outlines (chair, car, plant, door, etc.) */}
+      {occlusion?.coverBoxes?.map((box, idx) => (
+        <div
+          key={`${box.label}-${idx}`}
+          className="fixed z-20 pointer-events-none rounded border border-dashed border-amber-400/75 bg-amber-400/5"
+          style={{
+            left: `${box.x * 100}%`,
+            top: `${box.y * 100}%`,
+            width: `${box.width * 100}%`,
+            height: `${box.height * 100}%`,
+          }}
+        >
+          <span className="absolute -top-4 left-0 px-1 rounded bg-amber-500/85 text-slate-950 font-mono text-[8px] font-bold uppercase whitespace-nowrap">
+            {box.label}
+          </span>
+        </div>
+      ))}
+
+      {/* Live Person Detection Bounding Box */}
       {occlusion?.targetBox && (
         <div
           className={`fixed z-20 pointer-events-none rounded-md border-2 transition-all duration-100 ${
             occlusion.blocked
               ? 'border-amber-400/90 bg-amber-400/10'
               : occlusion.reason === 'clear'
-                ? 'border-emerald-400 bg-emerald-400/10'
+                ? occlusion.isHeadshot
+                  ? 'border-rose-500 bg-rose-500/10'
+                  : 'border-emerald-400 bg-emerald-400/10'
                 : 'border-cyan-300/80'
           }`}
           style={{
@@ -176,17 +214,47 @@ export default function PvpMatchOverlay({
             className={`absolute -top-5 left-0 px-1.5 py-0.5 rounded font-mono text-[9px] font-bold uppercase whitespace-nowrap ${
               occlusion.blocked
                 ? 'bg-amber-400 text-slate-950'
-                : occlusion.isHeadshot
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-emerald-400 text-slate-950'
+                : occlusion.reason === 'clear'
+                  ? occlusion.isHeadshot
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-emerald-400 text-slate-950'
+                  : 'bg-cyan-400 text-slate-950'
             }`}
           >
             {occlusion.blocked
               ? `COVER: ${occlusion.blockedBy}`
-              : occlusion.isHeadshot
-                ? 'HEADSHOT LOCK'
-                : 'TARGET LOCK'}
+              : occlusion.reason === 'clear'
+                ? occlusion.isHeadshot
+                  ? 'HEADSHOT LOCK'
+                  : 'TARGET LOCK'
+                : 'AIM CENTER'}
           </span>
+        </div>
+      )}
+
+      {/* Compact Live AI Status Indicator (clear of top-left controls & top-right ammo) */}
+      <div
+        data-testid="pvp-ai-status"
+        className={`fixed top-[58px] md:top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-2.5 py-0.5 rounded border font-mono text-[9px] font-bold uppercase tracking-wider whitespace-nowrap ${
+          canHit
+            ? occlusion?.isHeadshot
+              ? 'bg-rose-500/90 border-rose-200 text-white'
+              : 'bg-emerald-500/90 border-emerald-200 text-slate-950'
+            : occlusion?.blocked
+              ? 'bg-amber-500/90 border-amber-200 text-slate-950'
+              : 'bg-black/65 border-white/20 text-slate-200'
+        }`}
+      >
+        {statusLabel}
+      </div>
+
+      {/* Live Feedback Toast (BLOCKED / HIT / ELIMINATED) */}
+      {lastTagStatus && (
+        <div
+          data-testid="pvp-tag-feedback"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-2.5 py-1 rounded bg-black/80 border border-white/20 font-mono text-[10px] font-bold uppercase tracking-wide text-amber-200 whitespace-nowrap"
+        >
+          {lastTagStatus}
         </div>
       )}
 
@@ -194,7 +262,7 @@ export default function PvpMatchOverlay({
       {opponents.length > 0 && (
         <div
           data-testid="pvp-target-bar"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-fit max-w-[92vw]"
+          className="fixed bottom-28 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-fit max-w-[92vw]"
         >
           {opponents.length > 1 && (
             <div className="flex items-center gap-1 bg-[#0b1119]/88 border border-white/15 rounded-lg p-1 overflow-x-auto max-w-full">
@@ -218,28 +286,33 @@ export default function PvpMatchOverlay({
           <button
             type="button"
             data-testid="pvp-tag-btn"
-            disabled={tagBusy || Boolean(occlusion?.blocked)}
+            disabled={tagBusy || !canHit}
             onClick={onFireTag}
-            className="min-h-[40px] px-4 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-55 text-white font-display text-xs font-extrabold uppercase tracking-wider shadow-lg flex items-center gap-1.5 cursor-pointer"
+            className={`min-h-[38px] px-4 rounded-xl font-display text-xs font-extrabold uppercase tracking-wider shadow-lg flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed ${
+              canHit
+                ? 'bg-rose-500 hover:bg-rose-400 text-white'
+                : occlusion?.blocked
+                  ? 'bg-amber-500/80 text-slate-950'
+                  : 'bg-black/70 border border-white/20 text-slate-300'
+            }`}
           >
             {occlusion?.blocked ? (
               <>
                 <ShieldAlert className="w-4 h-4" />
-                Blocked by {occlusion.blockedBy}
+                Blocked: {occlusion.blockedBy}
               </>
-            ) : (
+            ) : canHit ? (
               <>
                 <Crosshair className="w-4 h-4" />
                 Tag {opponents.find((o) => o.uid === selectedTargetUid)?.name || opponents[0].name}
               </>
+            ) : (
+              <>
+                <Crosshair className="w-4 h-4 opacity-60" />
+                No Target Lock
+              </>
             )}
           </button>
-
-          {lastTagStatus && (
-            <span className="px-2 py-0.5 rounded bg-black/75 font-mono text-[10px] text-amber-200">
-              {lastTagStatus}
-            </span>
-          )}
         </div>
       )}
     </>

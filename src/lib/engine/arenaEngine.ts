@@ -248,6 +248,7 @@ export class ArenaEngine {
   private activeWeaponId: WeaponId;
 
   // Cover Walls & Tactical Obstacles
+  private pvpMode = false;
   private coverWalls: CoverWall[] = [];
   private coverWallGroup: THREE.Group;
   private coverWallMeshes: THREE.Mesh[] = [];
@@ -372,13 +373,15 @@ export class ArenaEngine {
   constructor(
     container: HTMLDivElement,
     initialLoadout: LoadoutConfig,
-    callbacks: ArenaCallbacks
+    callbacks: ArenaCallbacks,
+    options?: { pvpMode?: boolean }
   ) {
     this.container = container;
     this.loadout = initialLoadout;
     this.activeWeaponId = initialLoadout.primaryWeapon;
     this.thermalProfile = initialLoadout.thermalProfile;
     this.callbacks = callbacks;
+    this.pvpMode = Boolean(options?.pvpMode);
 
     this.bestScore = this.readBestScore();
     this.resetAmmo();
@@ -442,13 +445,15 @@ export class ArenaEngine {
     this.sharedMetalTex = createBrushedMetalTexture('#2a3441');
     this.floorTex = createArenaFloorTexture();
 
-    // Tactical floor / landmark environment (hidden backdrop opacity when camera feed is live)
+    // Tactical floor / landmark environment (Solo Arena Sim only — hidden in real-world PvP)
     this.arenaEnvironmentGroup = this.buildArenaEnvironment();
+    this.arenaEnvironmentGroup.visible = !this.pvpMode;
     this.scene.add(this.arenaEnvironmentGroup);
 
-    // Tactical 3D Cover Walls (solid physics + LOS blocking in BOTH AR and Arena Sim modes)
+    // Tactical 3D Cover Walls (Solo Arena only — hidden in real-world PvP matches)
     this.coverWalls = buildDefaultCoverWalls();
     this.coverWallGroup = this.buildCoverWallGroup();
+    this.coverWallGroup.visible = !this.pvpMode;
     this.scene.add(this.coverWallGroup);
 
     // Viewmodel blaster attached to camera (responsive offset for portrait mobile)
@@ -577,8 +582,10 @@ export class ArenaEngine {
     }
 
     this.bindEvents();
-    // Spawn preview wave immediately so the background world feels alive even before clicking Start
-    this.spawnWave(1);
+    // Spawn preview wave only in Solo mode (multiplayer PvP uses real opponents, zero bots)
+    if (!this.pvpMode) {
+      this.spawnWave(1);
+    }
     this.pushHud(true);
     this.renderer.render(this.scene, this.camera);
 
@@ -773,29 +780,46 @@ export class ArenaEngine {
     }
   }
 
+  public setPvpMode(enabled: boolean): void {
+    this.pvpMode = enabled;
+    this.coverWallGroup.visible = !enabled;
+    this.arenaEnvironmentGroup.visible = !enabled && !this.cameraActive;
+    if (enabled) {
+      this.clearPools();
+      this.lockedTargetName = null;
+      this.enemyBlockedNoticeTimer = 0;
+    }
+    this.pushHud(true);
+  }
+
   public setCameraActive(active: boolean): void {
     this.cameraActive = active;
     if (active) {
       this.renderer.setClearColor(0x000000, 0);
       this.scene.fog = null;
       this.arenaEnvironmentGroup.visible = false;
-      // Keep tactical cover walls subtly translucent in AR so real room stays visible while cover reads clearly
-      this.coverWallSolidMats.forEach((m) => {
-        m.transparent = true;
-        m.opacity = 0.28;
-        m.depthWrite = false;
-        m.needsUpdate = true;
-      });
+      this.coverWallGroup.visible = !this.pvpMode;
+      if (!this.pvpMode) {
+        this.coverWallSolidMats.forEach((m) => {
+          m.transparent = true;
+          m.opacity = 0.28;
+          m.depthWrite = false;
+          m.needsUpdate = true;
+        });
+      }
     } else {
       this.renderer.setClearColor(0x091018, 1);
       this.scene.fog = new THREE.FogExp2('#091018', 0.022);
-      this.arenaEnvironmentGroup.visible = true;
-      this.coverWallSolidMats.forEach((m) => {
-        m.transparent = false;
-        m.opacity = 1;
-        m.depthWrite = true;
-        m.needsUpdate = true;
-      });
+      this.arenaEnvironmentGroup.visible = !this.pvpMode;
+      this.coverWallGroup.visible = !this.pvpMode;
+      if (!this.pvpMode) {
+        this.coverWallSolidMats.forEach((m) => {
+          m.transparent = false;
+          m.opacity = 1;
+          m.depthWrite = true;
+          m.needsUpdate = true;
+        });
+      }
     }
     this.pushHud(true);
   }
@@ -887,8 +911,14 @@ export class ArenaEngine {
     }
     this.resetAmmo();
     this.clearPools();
-    this.spawnWave(1);
-    this.showBanner('WAVE 1 · DRONES INBOUND', 2.0);
+    if (this.pvpMode) {
+      this.coverWallGroup.visible = false;
+      this.arenaEnvironmentGroup.visible = false;
+      this.showBanner('PVP LIVE · REAL-WORLD AR', 2.0);
+    } else {
+      this.spawnWave(1);
+      this.showBanner('WAVE 1 · DRONES INBOUND', 2.0);
+    }
     this.pushHud(true);
   }
 
@@ -1045,6 +1075,7 @@ export class ArenaEngine {
   }
 
   private spawnWave(waveNum: number): void {
+    if (this.pvpMode) return;
     for (const e of this.enemies) {
       this.scene.remove(e.visual.group);
       e.visual.dispose();
@@ -1262,8 +1293,8 @@ export class ArenaEngine {
       slot.mesh.visible = true;
     }
 
-    // Immediate snappy raycast hit check for responsive laser-tag feel (non-plasma)
-    if (this.activeWeaponId !== 'plasma') {
+    // Immediate snappy raycast hit check for responsive laser-tag feel (Solo non-plasma only; PvP uses real-world camera AI)
+    if (!this.pvpMode && this.activeWeaponId !== 'plasma') {
       this.resolveRaycastShot(spec.damage);
     }
 
@@ -1273,6 +1304,7 @@ export class ArenaEngine {
   }
 
   private resolveRaycastShot(baseDamage: number): void {
+    if (this.pvpMode) return;
     this.raycaster.setFromCamera(this.screenCenter, this.camera);
     const targets: THREE.Object3D[] = [];
     const lookup = new Map<THREE.Object3D, { enemy: EnemyEntity; isWeak: boolean }>();
@@ -1585,8 +1617,9 @@ export class ArenaEngine {
     }
 
     if (this.gameState !== 'playing') {
-      // Gently animate preview drones in title mode
-      this.animatePreviewDrones(dt);
+      if (!this.pvpMode) {
+        this.animatePreviewDrones(dt);
+      }
       return;
     }
 
@@ -1626,12 +1659,16 @@ export class ArenaEngine {
     // Player shield recharge
     this.vitals = stepShieldRecharge(this.vitals, dt);
 
-    // Update projectiles, grenades & patrolling enemies
+    // Update projectiles, grenades & patrolling enemies (no bots or virtual walls in PvP)
     this.updateLasers(dt);
-    this.updateGrenades(dt);
-    this.updateOrbs(dt);
-    this.updateEnemies(dt);
-    this.updateAimLock(nowMs);
+    if (!this.pvpMode) {
+      this.updateGrenades(dt);
+      this.updateOrbs(dt);
+      this.updateEnemies(dt);
+      this.updateAimLock(nowMs);
+    } else {
+      this.lockedTargetName = null;
+    }
   }
 
   private animatePreviewDrones(dt: number): void {
@@ -1669,22 +1706,24 @@ export class ArenaEngine {
       l.pos.addScaledVector(l.vel, dt);
       l.mesh.position.copy(l.pos);
 
-      // Swept wall collision so laser/plasma projectiles never fly through solid walls
-      const wallHit = findFirstWallHit(
-        { x: prevX, y: prevY, z: prevZ },
-        { x: l.pos.x, y: l.pos.y, z: l.pos.z },
-        this.coverWalls,
-        l.weaponId === 'plasma' ? 0.16 : 0.04
-      );
-      if (wallHit) {
-        _v3.set(wallHit.point.x, wallHit.point.y, wallHit.point.z);
-        this.spawnBurst(_v3, l.weaponId === 'plasma' ? BEAM_COLORS[this.loadout.beamColor].hex : '#e2e8f0', l.weaponId === 'plasma' ? 12 : 5, 6);
-        if (l.weaponId === 'plasma') {
-          audioEngine.playExplosion(false);
+      // Swept wall collision so laser/plasma projectiles never fly through solid walls (Solo mode virtual walls)
+      if (!this.pvpMode) {
+        const wallHit = findFirstWallHit(
+          { x: prevX, y: prevY, z: prevZ },
+          { x: l.pos.x, y: l.pos.y, z: l.pos.z },
+          this.coverWalls,
+          l.weaponId === 'plasma' ? 0.16 : 0.04
+        );
+        if (wallHit) {
+          _v3.set(wallHit.point.x, wallHit.point.y, wallHit.point.z);
+          this.spawnBurst(_v3, l.weaponId === 'plasma' ? BEAM_COLORS[this.loadout.beamColor].hex : '#e2e8f0', l.weaponId === 'plasma' ? 12 : 5, 6);
+          if (l.weaponId === 'plasma') {
+            audioEngine.playExplosion(false);
+          }
+          l.active = false;
+          l.mesh.visible = false;
+          continue;
         }
-        l.active = false;
-        l.mesh.visible = false;
-        continue;
       }
 
       if (l.weaponId === 'plasma') {
@@ -1871,6 +1910,7 @@ export class ArenaEngine {
   }
 
   private updateEnemies(dt: number): void {
+    if (this.pvpMode) return;
     const plan = buildWavePlan(this.wave);
     let activeTelegraphs = this.enemies.filter((e) => !e.dying && e.isTelegraphing).length;
     let aliveCount = 0;

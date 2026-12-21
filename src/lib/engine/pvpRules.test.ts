@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyIncomingPvpHit,
+  canDealPvpDamage,
   computeCountdownRemaining,
   determineMatchWinner,
   evaluatePersonOcclusion,
@@ -28,16 +29,18 @@ test('10-second hide countdown computes exact remaining seconds', () => {
   assert.equal(computeCountdownRemaining(10_000, 12_500), 0);
 });
 
-test('person occlusion blocks shots when a real object covers the player or crosshair', () => {
+test('person occlusion blocks shots when hidden behind real objects or wall, and blocks damage when no person visible', () => {
   const person = { x: 0.35, y: 0.2, width: 0.3, height: 0.65, score: 0.9, label: 'person' };
   const clear = evaluatePersonOcclusion({ detections: [person], wallCoverActive: false, aimX: 0.5, aimY: 0.5 });
   assert.equal(clear.reason, 'clear');
   assert.equal(clear.blocked, false);
   assert.equal(clear.isHeadshot, false);
+  assert.equal(canDealPvpDamage(clear), true);
 
   const headshot = evaluatePersonOcclusion({ detections: [person], wallCoverActive: false, aimX: 0.5, aimY: 0.28 });
   assert.equal(headshot.reason, 'clear');
   assert.equal(headshot.isHeadshot, true);
+  assert.equal(canDealPvpDamage(headshot), true);
 
   const chair = { x: 0.33, y: 0.38, width: 0.34, height: 0.5, score: 0.85, label: 'chair' };
   const behindChair = evaluatePersonOcclusion({
@@ -49,10 +52,46 @@ test('person occlusion blocks shots when a real object covers the player or cros
   assert.equal(behindChair.reason, 'behind_cover');
   assert.equal(behindChair.blocked, true);
   assert.equal(behindChair.blockedBy, 'CHAIR');
+  assert.equal(behindChair.coverBoxes.length, 1);
+  assert.equal(canDealPvpDamage(behindChair), false);
+
+  const car = { x: 0.25, y: 0.35, width: 0.5, height: 0.5, score: 0.72, label: 'car' };
+  const behindCar = evaluatePersonOcclusion({
+    detections: [car],
+    wallCoverActive: false,
+    aimX: 0.5,
+    aimY: 0.5,
+  });
+  assert.equal(behindCar.reason, 'behind_cover');
+  assert.equal(behindCar.blocked, true);
+  assert.equal(behindCar.blockedBy, 'CAR');
+  assert.equal(canDealPvpDamage(behindCar), false);
+
+  const plant = { x: 0.34, y: 0.3, width: 0.32, height: 0.55, score: 0.65, label: 'potted plant' };
+  const behindPlant = evaluatePersonOcclusion({
+    detections: [person, plant],
+    wallCoverActive: false,
+    aimX: 0.5,
+    aimY: 0.5,
+  });
+  assert.equal(behindPlant.reason, 'behind_cover');
+  assert.equal(behindPlant.blocked, true);
+  assert.equal(behindPlant.blockedBy, 'POTTED PLANT');
+  assert.equal(canDealPvpDamage(behindPlant), false);
+
+  const noPerson = evaluatePersonOcclusion({ detections: [], wallCoverActive: false, aimX: 0.5, aimY: 0.5 });
+  assert.equal(noPerson.reason, 'no_person');
+  assert.equal(canDealPvpDamage(noPerson), false);
+  assert.equal(canDealPvpDamage(null), false);
+
+  const offTarget = evaluatePersonOcclusion({ detections: [person], wallCoverActive: false, aimX: 0.1, aimY: 0.5 });
+  assert.equal(offTarget.reason, 'no_person');
+  assert.equal(canDealPvpDamage(offTarget), false);
 
   const behindWall = evaluatePersonOcclusion({ detections: [person], wallCoverActive: true });
   assert.equal(behindWall.reason, 'wall_cover');
   assert.equal(behindWall.blocked, true);
+  assert.equal(canDealPvpDamage(behindWall), false);
 });
 
 test('incoming PvP hit reducer is idempotent and applies exact weapon damage', () => {

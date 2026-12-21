@@ -13,6 +13,7 @@ export interface PersonOcclusionResult {
   blocked: boolean;
   blockedBy: string | null;
   targetBox: NormalizedBox | null;
+  coverBoxes: NormalizedBox[];
   isHeadshot: boolean;
   reason: 'clear' | 'no_person' | 'behind_cover' | 'wall_cover';
 }
@@ -47,6 +48,24 @@ export const COVER_OBJECT_LABELS = new Set<string>([
   'suitcase',
   'backpack',
   'door',
+  'car',
+  'truck',
+  'bus',
+  'motorcycle',
+  'bicycle',
+  'umbrella',
+  'vase',
+  'bottle',
+  'book',
+  'laptop',
+  'fire hydrant',
+  'stop sign',
+  'parking meter',
+  'toilet',
+  'sink',
+  'oven',
+  'microwave',
+  'toaster',
 ]);
 
 export function sanitizePasscode(raw: string): string {
@@ -108,12 +127,17 @@ export function evaluatePersonOcclusion(params: {
   const aimX = params.aimX ?? 0.5;
   const aimY = params.aimY ?? 0.5;
 
+  const coverObjects = params.detections.filter(
+    (d) => COVER_OBJECT_LABELS.has(d.label) && d.score >= 0.34
+  );
+
   if (params.wallCoverActive) {
     return {
       visible: false,
       blocked: true,
       blockedBy: 'WALL',
       targetBox: null,
+      coverBoxes: coverObjects,
       isHeadshot: false,
       reason: 'wall_cover',
     };
@@ -128,30 +152,38 @@ export function evaluatePersonOcclusion(params: {
     });
 
   if (persons.length === 0) {
+    const directCover = coverObjects.find((cover) => boxCoversPoint(cover, aimX, aimY, 0.015));
+    if (directCover) {
+      return {
+        visible: false,
+        blocked: true,
+        blockedBy: directCover.label.toUpperCase(),
+        targetBox: null,
+        coverBoxes: coverObjects,
+        isHeadshot: false,
+        reason: 'behind_cover',
+      };
+    }
     return {
       visible: false,
       blocked: false,
       blockedBy: null,
       targetBox: null,
+      coverBoxes: coverObjects,
       isHeadshot: false,
       reason: 'no_person',
     };
   }
 
-  const coverObjects = params.detections.filter(
-    (d) => COVER_OBJECT_LABELS.has(d.label) && d.score >= 0.42
-  );
-
   const primary = persons[0];
   const centerHitsPerson = boxCoversPoint(primary, aimX, aimY, 0.045);
 
-  // Check if crosshair itself is sitting on a real-world cover object in front of the player
   const blockingCover = coverObjects.find((cover) => {
-    const coversCrosshair = boxCoversPoint(cover, aimX, aimY, 0.01);
+    const coversCrosshair = boxCoversPoint(cover, aimX, aimY, 0.015);
     const overlapRatio = computeOverlapAreaRatio(primary, cover);
     const lowerTorsoCovered =
-      overlapRatio >= 0.45 && cover.y + cover.height >= primary.y + primary.height * 0.65;
-    return (coversCrosshair && overlapRatio >= 0.18) || lowerTorsoCovered;
+      overlapRatio >= 0.4 && cover.y + cover.height >= primary.y + primary.height * 0.6;
+    return (coversCrosshair && overlapRatio >= 0.14) || lowerTorsoCovered;
   });
 
   if (blockingCover) {
@@ -160,6 +192,7 @@ export function evaluatePersonOcclusion(params: {
       blocked: true,
       blockedBy: blockingCover.label.toUpperCase(),
       targetBox: primary,
+      coverBoxes: coverObjects,
       isHeadshot: false,
       reason: 'behind_cover',
     };
@@ -171,6 +204,7 @@ export function evaluatePersonOcclusion(params: {
       blocked: false,
       blockedBy: null,
       targetBox: primary,
+      coverBoxes: coverObjects,
       isHeadshot: false,
       reason: 'no_person',
     };
@@ -185,9 +219,20 @@ export function evaluatePersonOcclusion(params: {
     blocked: false,
     blockedBy: null,
     targetBox: primary,
+    coverBoxes: coverObjects,
     isHeadshot,
     reason: 'clear',
   };
+}
+
+/**
+ * Strict line-of-sight damage gate for real-world AR PvP:
+ * Damage is ONLY permitted when an exposed human is clearly detected under the crosshair.
+ * If blocked by a wall, plastic, tree/plant, chair, car, or if no person is visible, returns false (0 DMG).
+ */
+export function canDealPvpDamage(occlusion: PersonOcclusionResult | null): boolean {
+  if (!occlusion) return false;
+  return occlusion.reason === 'clear' && occlusion.visible && !occlusion.blocked && occlusion.targetBox !== null;
 }
 
 export function applyIncomingPvpHit(

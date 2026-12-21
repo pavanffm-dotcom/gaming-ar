@@ -32,6 +32,7 @@ import {
 } from '@/src/lib/cloudRooms';
 import {
   applyIncomingPvpHit,
+  canDealPvpDamage,
   computeCountdownRemaining,
   determineMatchWinner,
   evaluatePersonOcclusion,
@@ -44,7 +45,12 @@ import {
   type NetMessage,
   type PeerPlayer,
 } from '@/src/lib/netcode';
-import { detectPersonInVideoFrame, preloadPersonDetector } from '@/src/lib/personDetector';
+import {
+  detectPersonInVideoFrame,
+  getPersonDetectorStatus,
+  preloadPersonDetector,
+  type DetectorStatus,
+} from '@/src/lib/personDetector';
 import { recordMatchStats } from '@/src/lib/userProfile';
 import {
   BEAM_COLORS,
@@ -130,9 +136,19 @@ export default function ArenaCanvas() {
   const [selectedTargetUid, setSelectedTargetUid] = useState('');
   const [tagBusy, setTagBusy] = useState(false);
   const [lastTagStatus, setLastTagStatus] = useState<string | null>(null);
+  const [detectorStatus, setDetectorStatus] = useState<DetectorStatus>('idle');
+  const [isPvpMode, setIsPvpMode] = useState(() => {
+    const modeParam = searchParams.get('mode');
+    return searchParams.get('cloud') === '1' || modeParam === 'ffa' || modeParam === 'teams';
+  });
 
   const { user, profile, authReady } = useFirebaseAuth();
   const isCloudMode = searchParams.get('cloud') === '1';
+  const lastPvpFireMsRef = useRef(0);
+  const wallCoverRef = useRef(false);
+  useEffect(() => {
+    wallCoverRef.current = hud.inCover;
+  }, [hud.inCover]);
   const lastCloudSyncRef = useRef<{ ts: number; score: number; hp: number; weapon: string }>({
     ts: 0,
     score: -1,
@@ -249,55 +265,62 @@ export default function ArenaCanvas() {
         : searchParams.get('mode') === 'teams'
           ? 'teams'
           : savedSession?.mode || 'solo';
+    const pvpActive = isCloudMode || resolvedMode === 'ffa' || resolvedMode === 'teams';
+    setIsPvpMode(pvpActive);
     setRoomCode(resolvedRoom);
 
     document.body.dataset.state = 'title';
 
-    const engine = new ArenaEngine(container, effectiveLoadout, {
-      onHudUpdate: (snapshot) => {
-        setHud(snapshot);
-        // Throttled Firestore score/HP sync (never per frame; >= 1.4s cadence)
-        const activeUser = cloudUserRef.current;
-        if (isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
-          const prev = lastCloudSyncRef.current;
-          const now = Date.now();
-          const scoreVal = Math.round(snapshot.score);
-          const hpVal = Math.round(snapshot.hp);
-          const changed =
-            scoreVal !== prev.score ||
-            hpVal !== prev.hp ||
-            snapshot.weaponId !== prev.weapon;
-          if (changed && now - prev.ts >= 1400) {
-            lastCloudSyncRef.current = { ts: now, score: scoreVal, hp: hpVal, weapon: snapshot.weaponId };
-            updateCloudPlayer(resolvedRoom, activeUser.uid, {
-              score: scoreVal,
-              hp: hpVal,
-              weapon: snapshot.weaponId,
-            }).catch(() => {});
+    const engine = new ArenaEngine(
+      container,
+      effectiveLoadout,
+      {
+        onHudUpdate: (snapshot) => {
+          setHud(snapshot);
+          // Throttled Firestore score/HP sync (never per frame; >= 1.4s cadence)
+          const activeUser = cloudUserRef.current;
+          if (isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
+            const prev = lastCloudSyncRef.current;
+            const now = Date.now();
+            const scoreVal = Math.round(snapshot.score);
+            const hpVal = Math.round(snapshot.hp);
+            const changed =
+              scoreVal !== prev.score ||
+              hpVal !== prev.hp ||
+              snapshot.weaponId !== prev.weapon;
+            if (changed && now - prev.ts >= 1400) {
+              lastCloudSyncRef.current = { ts: now, score: scoreVal, hp: hpVal, weapon: snapshot.weaponId };
+              updateCloudPlayer(resolvedRoom, activeUser.uid, {
+                score: scoreVal,
+                hp: hpVal,
+                weapon: snapshot.weaponId,
+              }).catch(() => {});
+            }
           }
-        }
-      },
-      onDamageNumber: (evt) => {
-        setDamageNumbers((prev) => [...prev.slice(-10), evt]);
-        window.setTimeout(() => {
-          setDamageNumbers((prev) => prev.filter((item) => item.id !== evt.id));
-        }, 880);
-        // Throttled Firestore hit/tag broadcast for paired friends
-        const activeUser = cloudUserRef.current;
-        if (isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
-          const now = Date.now();
-          if (evt.isCrit || now - lastCloudTagTsRef.current >= 900) {
-            lastCloudTagTsRef.current = now;
-            recordCloudTagEvent(resolvedRoom, activeUser, {
-              attackerName: effectiveLoadout.playerName,
-              targetLabel: evt.label || (evt.isCrit ? 'WEAK POINT' : 'DRONE'),
-              damage: evt.value,
-              isCrit: evt.isCrit,
-            }).catch(() => {});
+        },
+        onDamageNumber: (evt) => {
+          setDamageNumbers((prev) => [...prev.slice(-10), evt]);
+          window.setTimeout(() => {
+            setDamageNumbers((prev) => prev.filter((item) => item.id !== evt.id));
+          }, 880);
+          // Throttled Firestore hit/tag broadcast for paired friends (Solo fallback only)
+          const activeUser = cloudUserRef.current;
+          if (!pvpActive && isCloudMode && activeUser && resolvedRoom !== 'SOLO') {
+            const now = Date.now();
+            if (evt.isCrit || now - lastCloudTagTsRef.current >= 900) {
+              lastCloudTagTsRef.current = now;
+              recordCloudTagEvent(resolvedRoom, activeUser, {
+                attackerName: effectiveLoadout.playerName,
+                targetLabel: evt.label || (evt.isCrit ? 'WEAK POINT' : 'DRONE'),
+                damage: evt.value,
+                isCrit: evt.isCrit,
+              }).catch(() => {});
+            }
           }
-        }
+        },
       },
-    });
+      { pvpMode: pvpActive }
+    );
     engineRef.current = engine;
 
     // Connect room pairing layer (BroadcastChannel + optional WebSocket relay)
@@ -490,38 +513,58 @@ export default function ArenaCanvas() {
     }
   }, [isCloudMode, cloudRoom, cloudPlayers]);
 
-  // Optional on-device coco-ssd person/cover detection during live cloud AR matches
+  // Live on-device coco-ssd person + real-world object occlusion detection for PvP AR matches
   useEffect(() => {
-    if (!isCloudMode || !hud.cameraActive || cloudRoom?.status !== 'playing') {
+    if (!isPvpMode || !hud.cameraActive) {
       return;
     }
     let active = true;
+    let inFlight = false;
     const sampleCanvas = document.createElement('canvas');
     sampleCanvas.width = 256;
     sampleCanvas.height = 192;
     let timer: number | null = null;
 
+    const initStatusTimer = window.setTimeout(() => {
+      if (active) {
+        setDetectorStatus(getPersonDetectorStatus() === 'ready' ? 'ready' : 'loading');
+      }
+    }, 0);
+
     void preloadPersonDetector().then((ready) => {
-      if (!ready || !active) return;
-      timer = window.setInterval(async () => {
+      if (!active) return;
+      setDetectorStatus(ready ? 'ready' : 'failed');
+      if (!ready) return;
+
+      const runDetect = async () => {
+        if (!active || inFlight) return;
         const video = videoRef.current;
-        if (!video || !active) return;
-        const boxes = await detectPersonInVideoFrame(video, sampleCanvas);
-        if (!active) return;
-        setOcclusion(
-          evaluatePersonOcclusion({
-            detections: boxes,
-            wallCoverActive: hud.inCover,
-          })
-        );
-      }, 650);
+        if (!video) return;
+        inFlight = true;
+        try {
+          const boxes = await detectPersonInVideoFrame(video, sampleCanvas);
+          if (!active) return;
+          setOcclusion(
+            evaluatePersonOcclusion({
+              detections: boxes,
+              wallCoverActive: wallCoverRef.current,
+            })
+          );
+        } finally {
+          inFlight = false;
+        }
+      };
+
+      void runDetect();
+      timer = window.setInterval(() => void runDetect(), 380);
     });
 
     return () => {
       active = false;
+      window.clearTimeout(initStatusTimer);
       if (timer) window.clearInterval(timer);
     };
-  }, [isCloudMode, hud.cameraActive, hud.inCover, cloudRoom?.status]);
+  }, [isPvpMode, hud.cameraActive]);
 
   // Zero-heat rear camera close-wall cover detector (tiny 16x12 sample every 400ms)
   useEffect(() => {
@@ -621,8 +664,35 @@ export default function ArenaCanvas() {
   }, []);
 
   const handleFirePvpTag = useCallback(async () => {
-    if (!isCloudMode || !user || !cloudRoom || cloudRoom.status !== 'playing') return;
-    if (occlusion?.blocked) return;
+    if (!isPvpMode) return;
+    const now = Date.now();
+    if (now - lastPvpFireMsRef.current < 260) return;
+    lastPvpFireMsRef.current = now;
+
+    // Strictly block damage unless an exposed real human is clearly visible and unblocked on camera
+    if (!canDealPvpDamage(occlusion)) {
+      const blockMsg = occlusion?.blocked
+        ? `BLOCKED BY ${occlusion.blockedBy || 'COVER'} · 0 DMG`
+        : detectorStatus === 'loading'
+          ? 'AI LOADING · HOLD AIM'
+          : !hud.cameraActive
+            ? 'CAMERA OFF · 0 DMG'
+            : 'NO PERSON IN SIGHT · 0 DMG';
+      setLastTagStatus(blockMsg);
+      window.setTimeout(() => setLastTagStatus(null), 1200);
+      return;
+    }
+
+    if (!isCloudMode || !user || !cloudRoom || cloudRoom.status !== 'playing') {
+      const isCrit = Boolean(occlusion?.isHeadshot);
+      const eff = computeEffectiveWeapon(hud.weaponId, loadout.attachments);
+      const dmg = Math.max(10, Math.min(200, Math.round(eff.damage * (isCrit ? 1.5 : 1))));
+      audioEngine.playHit(isCrit, false);
+      setLastTagStatus(`${isCrit ? 'HEADSHOT' : 'TARGET HIT'} -${dmg}`);
+      window.setTimeout(() => setLastTagStatus(null), 1200);
+      return;
+    }
+
     const selfPlayer = cloudPlayers.find((p) => p.uid === user.uid);
     if (selfPlayer && !selfPlayer.alive) return;
 
@@ -665,7 +735,7 @@ export default function ArenaCanvas() {
       setLastTagStatus(
         willElim
           ? `ELIMINATED ${target.name}!`
-          : `HIT ${target.name} -${dmg}${isCrit ? ' CRIT' : ''}`
+          : `HIT ${target.name} -${dmg}${isCrit ? ' HEADSHOT' : ''}`
       );
       window.setTimeout(() => setLastTagStatus(null), 1600);
     } catch {
@@ -674,11 +744,14 @@ export default function ArenaCanvas() {
       setTagBusy(false);
     }
   }, [
+    isPvpMode,
     isCloudMode,
     user,
     cloudRoom,
     cloudPlayers,
     occlusion,
+    detectorStatus,
+    hud.cameraActive,
     selectedTargetUid,
     hud.weaponId,
     loadout.attachments,
@@ -715,6 +788,7 @@ export default function ArenaCanvas() {
         beamColor={loadout.beamColor}
         muted={muted}
         autoWallCover={autoWallCover}
+        isPvpMode={isPvpMode}
         onToggleAutoWallCover={() => setAutoWallCover((v) => !v)}
         onToggleMute={handleToggleMute}
         onStart={() => engineRef.current?.startGame()}
@@ -726,20 +800,27 @@ export default function ArenaCanvas() {
         onAimToggle={() => engineRef.current?.toggleAiming()}
         onCoverToggle={() => engineRef.current?.toggleManualCover()}
         onEmp={() => engineRef.current?.triggerEmp()}
-        onFireDown={() => engineRef.current?.setFireHeld(true)}
+        onFireDown={() => {
+          engineRef.current?.setFireHeld(true);
+          if (isPvpMode) {
+            void handleFirePvpTag();
+          }
+        }}
         onFireUp={() => engineRef.current?.setFireHeld(false)}
         onThermalChange={handleThermalChange}
         onRequestGyro={handleRequestGyro}
       />
 
-      {/* Synchronized Cloud PvP Overlay (Countdown, Detection Reticle, Tag, Victory Podium) */}
-      {isCloudMode && user && (
+      {/* Real-World PvP Overlay (Countdown, Live Person & Object Cover Detection, Tag, Victory Podium) */}
+      {isPvpMode && (
         <PvpMatchOverlay
           cloudRoom={cloudRoom}
           cloudPlayers={cloudPlayers}
-          selfUid={user.uid}
+          selfUid={user?.uid || ''}
           countdownLeft={cloudRoom?.status === 'countdown' ? countdownLeft : 0}
-          occlusion={isCloudMode && hud.cameraActive && cloudRoom?.status === 'playing' ? occlusion : null}
+          occlusion={hud.cameraActive ? occlusion : null}
+          detectorStatus={detectorStatus}
+          cameraActive={hud.cameraActive}
           selectedTargetUid={selectedTargetUid}
           onSelectTarget={setSelectedTargetUid}
           onFireTag={() => void handleFirePvpTag()}
